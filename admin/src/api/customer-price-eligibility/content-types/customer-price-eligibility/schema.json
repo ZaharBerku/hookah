@@ -1,0 +1,16 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_price_eligibilities",
+  "info": { "singularName": "customer-price-eligibility", "pluralName": "customer-price-eligibilities", "displayName": "Customer Price Eligibility" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "productDocumentId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "decision": { "type": "enumeration", "enum": ["approved", "restricted", "revoked"], "required": true, "private": true },
+    "identity": { "type": "json", "required": true, "private": true },
+    "version": { "type": "integer", "required": true, "private": true }
+  }
+}

@@ -1,5 +1,6 @@
 "use strict";
 
+const { withOrderAccess } = require("../order-portal/types");
 const { notifyStorefront } = require("../storefront/refresh");
 const { REVIEW_UID } = require("./content-types");
 const { findEligibleOrder } = require("./eligibility");
@@ -60,7 +61,7 @@ const createReview = async (strapi, value, { limiter, notify = async () => {}, n
   if (!product) return { outcome: "product-not-found" };
   if (!limiter.check(value.phone)) return { outcome: "too-many" };
 
-  const order = await findEligibleOrder(strapi, { phone: value.phone, odId: value.odId });
+  const order = await withOrderAccess(() => findEligibleOrder(strapi, { phone: value.phone, odId: value.odId }));
   if (!order) return { outcome: "no-order" };
 
   const dedupeKey = `${value.odId}:${value.phone}`;

@@ -17,8 +17,27 @@ module.exports = ({ env }) => {
   }
 
   const rootPath = (env("AWS_ROOT_PATH") || "").replace(/^\/+|\/+$/g, "");
+  const host = env("CUSTOMER_SMTP_HOST");
+  const user = env("CUSTOMER_SMTP_USER");
+  const pass = env("CUSTOMER_SMTP_PASSWORD");
+  const port = env.int("CUSTOMER_SMTP_PORT", 587);
+  const local = env("NODE_ENV") === "test" && host === "127.0.0.1";
 
   return {
+    ...(host && (local || (user && pass)) && env.bool("CUSTOMER_ACCOUNT_ENABLED", false) && {
+      email: {
+        config: {
+          provider: "nodemailer",
+          providerOptions: {
+            host, port, secure: port === 465, requireTLS: !local && port !== 465,
+            ...(!local && { auth: { user, pass } }),
+            connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000,
+            disableFileAccess: true, disableUrlAccess: true,
+          },
+          settings: { defaultFrom: env("CUSTOMER_EMAIL_FROM") },
+        },
+      },
+    }),
     upload: {
       config: {
         provider: "aws-s3",

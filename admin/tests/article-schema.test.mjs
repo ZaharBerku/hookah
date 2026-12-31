@@ -56,6 +56,16 @@ describe("article content type", { skip: SKIP_REASON }, () => {
   const publishedCount = (documentId) =>
     strapi.db.query(ARTICLE).count({ where: { documentId, publishedAt: { $notNull: true } } });
 
+  const readOnlyToken = async () => {
+    const token = await strapi.service("admin::api-token-content-api").create({
+      name: `token-${randomUUID()}`,
+      description: "",
+      type: "read-only",
+      lifespan: null,
+    });
+    return token.accessKey;
+  };
+
   const graphql = async (token, query) => {
     const response = await fetch(`${baseUrl}/graphql`, {
       method: "POST",
@@ -190,6 +200,58 @@ describe("article content type", { skip: SKIP_REASON }, () => {
     assert.equal(await publishedCount(second.documentId), 0);
   });
 
+  test("each locale keeps its own guide and an article has none by default", async () => {
+    const uk = await articles().create({ locale: "uk", data: ukData("guide-locales", { guide: "water" }) });
+    await articles().update({ documentId: uk.documentId, locale: "ru", data: ruData("guide-locales-ru") });
+    await articles().publish({ documentId: uk.documentId, locale: "*" });
+
+    assert.equal((await read(uk.documentId, "uk", "published")).guide, "water");
+    assert.equal((await read(uk.documentId, "ru", "published")).guide, null);
+    const plain = await articles().create({ locale: "uk", status: "published", data: ukData("no-guide") });
+    assert.equal(plain.guide, null);
+  });
+
+  test("a guide id is lowercase latin words joined by hyphens, up to 60 characters", async () => {
+    const publish = (slug, guide) =>
+      articles().create({ locale: "uk", status: "published", data: ukData(slug, { guide }) });
+    for (const guide of ["Water", "water_level", "вода", "water-", "a".repeat(61)]) {
+      await assert.rejects(
+        publish("invalid-guide", guide),
+        (error) => error.name === "ValidationError" && error.details.errors.some((item) => item.path.includes("guide")),
+        guide
+      );
+    }
+    assert.equal((await publish("long-guide", "a".repeat(60))).guide, "a".repeat(60));
+    assert.equal((await publish("numbered-guide", "water-level-2")).guide, "water-level-2");
+  });
+
+  test("another article cannot publish a guide already published in the same locale", async () => {
+    const first = await articles().create({
+      locale: "uk",
+      status: "published",
+      data: ukData("first-guide", { guide: "purge" }),
+    });
+    const second = await articles().create({ locale: "uk", data: ukData("second-guide", { guide: "purge" }) });
+    await assert.rejects(
+      articles().publish({ documentId: second.documentId, locale: "uk" }),
+      (error) => error.name === "ValidationError" && /unique/i.test(error.message)
+    );
+    assert.equal(await publishedCount(second.documentId), 0);
+    assert.equal((await read(second.documentId, "uk")).guide, "purge");
+
+    await articles().update({
+      documentId: first.documentId,
+      locale: "ru",
+      status: "published",
+      data: ruData("first-guide-ru", { guide: "purge" }),
+    });
+    assert.equal((await read(first.documentId, "ru", "published")).guide, "purge");
+    for (const slug of ["plain-first", "plain-second"]) {
+      const plain = await articles().create({ locale: "uk", status: "published", data: ukData(slug) });
+      assert.equal(plain.guide, null);
+    }
+  });
+
   test("publishing one locale leaves the other locale untouched", async () => {
     const uk = await articles().create({ locale: "uk", data: ukData("coal-storage") });
     await articles().update({ documentId: uk.documentId, locale: "ru", data: ruData("khranenie-uglya") });
@@ -270,6 +332,20 @@ describe("article content type", { skip: SKIP_REASON }, () => {
     assert.equal((await read(draft.documentId, "uk", "published")).cover, null);
   });
 
+  test("GraphQL returns the guide for an API token", async () => {
+    const token = await readOnlyToken();
+    const query = (slug) => `{
+      articles(locale: "uk", filters: { slug: { eq: "${slug}" } }) { slug guide }
+    }`;
+    await articles().create({ locale: "uk", status: "published", data: ukData("graphql-guide", { guide: "heat" }) });
+    await articles().create({ locale: "uk", status: "published", data: ukData("graphql-plain") });
+
+    const guided = await graphql(token, query("graphql-guide"));
+    assert.deepEqual(guided.articles, [{ slug: "graphql-guide", guide: "heat" }]);
+    const plain = await graphql(token, query("graphql-plain"));
+    assert.deepEqual(plain.articles, [{ slug: "graphql-plain", guide: null }]);
+  });
+
   test("GraphQL returns an article with the slug of its other published locale for an API token", async () => {
     const uk = await articles().create({
       locale: "uk",
@@ -281,14 +357,7 @@ describe("article content type", { skip: SKIP_REASON }, () => {
     await articles().update({ documentId: draftOnly.documentId, locale: "ru", data: ruData("graphql-draft-ru") });
     await articles().publish({ documentId: draftOnly.documentId, locale: "uk" });
 
-    const token = (
-      await strapi.service("admin::api-token-content-api").create({
-        name: `token-${randomUUID()}`,
-        description: "",
-        type: "read-only",
-        lifespan: null,
-      })
-    ).accessKey;
+    const token = await readOnlyToken();
     const query = (locale, slug) => `{
       articles(locale: "${locale}", filters: { slug: { eq: "${slug}" } }) {
         documentId slug title category publishedOn faq { question } brands { slug } products { slug }

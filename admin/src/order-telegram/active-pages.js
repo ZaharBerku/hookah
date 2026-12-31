@@ -1,8 +1,9 @@
 "use strict";
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { staffProposalStates } = require("../order-portal/changes");
 const { PROBLEM_PRIORITY, readTrackingProgress } = require("../order-tracking/progress");
-const { ACTIVE_LIST, EMOJI_BY_STATUS, STATUS, TEXT_MAX } = require("./texts");
+const { ACTIVE_LIST, EMOJI_BY_STATUS, STATUS, TEXT_MAX, proposalLabel } = require("./texts");
 const { readOrderTelegramConfig } = require("./settings");
 
 const PAGE_SIZE = 25;
@@ -21,7 +22,7 @@ const loadActiveOrders = async (strapi, now) => {
           { orderStatus: { $null: true } },
         ],
       },
-      select: ["id", "orderStatus"],
+      select: ["id", "documentId", "checkoutVersion", "revision", "orderStatus"],
       populate: {
         posts: {
           select: ["channelId", "channelMessageId"],
@@ -34,9 +35,11 @@ const loadActiveOrders = async (strapi, now) => {
     });
     if (!batch.length) return orders;
     const progress = await readTrackingProgress(strapi, batch.map(({ id }) => id), now);
-    for (const { id, orderStatus, posts } of batch) {
+    const states = await staffProposalStates(strapi, batch);
+    for (const { id, documentId, orderStatus, posts } of batch) {
       if (!progress.has(id) || posts.some((post) => post.channelId != null && Number(post.channelId) !== channelId)) continue;
-      orders.push({ id, orderStatus, messageId: Number(posts[0]?.channelMessageId), ...progress.get(id) });
+      const proposalState = states.get(documentId);
+      orders.push({ id, orderStatus, messageId: Number(posts[0]?.channelMessageId), ...progress.get(id), ...(proposalState && { proposalState }) });
     }
     last = batch.at(-1).id;
   }
@@ -62,7 +65,7 @@ const buildActivePages = (channelId, orders) => {
     const progress = total ? ACTIVE_LIST.delivered(delivered, total) : ACTIVE_LIST.noTracking;
     const detail = problem === "slots" ? ` ${registered}/${total}` : "";
     const warning = problem ? "⚠️ " + ACTIVE_LIST.problems[problem] + detail : null;
-    const line = "\n" + [post, status, progress, warning].filter(Boolean).join(" · ");
+    const line = "\n" + [post, status, proposalLabel(order.proposalState), progress, warning].filter(Boolean).join(" · ");
     if (size === PAGE_SIZE || bodies.at(-1).length + line.length > TEXT_MAX - NAVIGATION_RESERVE) {
       bodies.push("");
       size = 0;

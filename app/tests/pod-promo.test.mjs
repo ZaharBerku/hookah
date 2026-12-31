@@ -5,37 +5,38 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
-const { print } = appRequire("graphql");
+const { getOperationAST, valueFromASTUntyped } = appRequire("graphql");
 const load = createLoader({});
 const { GET_ALL_PRODUCTS_QUERY } = load(resolve(src, "query/schema.ts"));
-const { NO_PROMO_CATEGORIES } = load(
-  resolve(src, "utils/catalog/categories.ts")
-);
-const { PROMO_LIST_FILTER, buildListFilters } = load(
+const { PROMO_LIST_FILTER, DISCOUNT_LIST_FILTER, buildListFilters } = load(
   resolve(src, "utils/catalog/filters.ts")
 );
 const { cartLineDiscount, effectiveDiscount, promocodeEligibleAmount } = load(
   resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")
 );
 
-const aliasBlock = (query, alias) =>
-  query
-    .slice(query.indexOf(`${alias}: products_connection`))
-    .split("data {")[0];
-
-test("new and top lists exclude pod while discounts stay untouched", () => {
-  const query = print(GET_ALL_PRODUCTS_QUERY);
-  assert.deepEqual([...NO_PROMO_CATEGORIES], ["pod"]);
-  for (const alias of ["topProducts", "newProducts"]) {
-    assert.match(
-      aliasBlock(query, alias),
-      /category: \{name: \{notIn: \["pod"\]\}\}/
-    );
-  }
-  assert.match(
-    aliasBlock(query, "discountProducts"),
-    /category: \{name: \{notIn: \["pod"\]\}\}/
+const matchingCategories = ({ category }) => {
+  const name = category?.name;
+  return ["coal", "pod", null].filter(
+    (value) =>
+      (!name?.notNull || value !== null) &&
+      (!name?.in || name.in.includes(value)) &&
+      !name?.notIn?.includes(value)
   );
+};
+
+test("all home lists include coal and pods and skip products without a category", () => {
+  const { selections } = getOperationAST(GET_ALL_PRODUCTS_QUERY).selectionSet;
+  for (const alias of ["topProducts", "newProducts", "discountProducts"]) {
+    const field = selections.find((field) => field.alias.value === alias);
+    const filters = valueFromASTUntyped(
+      field.arguments.find((arg) => arg.name.value === "filters").value,
+      { discountLimit: 1 }
+    );
+    assert.equal(filters.numberOf.gt, 0);
+    assert.deepEqual(matchingCategories(filters), ["coal", "pod"], alias);
+    if (alias === "discountProducts") assert.equal(filters.discount.gt, 1);
+  }
 });
 
 test("the new and top pages pass the shared promo list filter", () => {
@@ -49,33 +50,16 @@ test("the new and top pages pass the shared promo list filter", () => {
     assert.match(source, /defaultFilter=\{PROMO_LIST_FILTER\}/);
     assert.doesNotMatch(source, /const defaultFilter = \{ numberOf/);
   }
-  assert.deepEqual(PROMO_LIST_FILTER, {
-    numberOf: { gt: 0 },
-    category: { name: { notIn: ["pod"] } }
-  });
+  assert.deepEqual(matchingCategories(PROMO_LIST_FILTER), ["coal", "pod"]);
 });
 
-test("url category conditions cannot override the default exclusion", () => {
-  const name = (urlFilters) =>
-    buildListFilters({ defaultFilter: PROMO_LIST_FILTER, urlFilters }).category
-      .name;
-  assert.deepEqual(name({ category: { name: { in: ["pod"] } } }), {
-    in: ["pod"],
-    notIn: ["pod"]
+test("a promo listing can be narrowed to pods", () => {
+  const filters = buildListFilters({
+    defaultFilter: PROMO_LIST_FILTER,
+    urlFilters: { category: { name: { in: ["pod"] } } }
   });
-  assert.deepEqual(name({ category: { name: { notIn: [] } } }), {
-    notIn: ["pod"]
-  });
-  assert.deepEqual(
-    buildListFilters({
-      category: "hookah",
-      urlFilters: { category: { name: { in: ["coal"] } } }
-    }),
-    {
-      category: { name: { in: ["coal"] } },
-      type: { slugType: { eq: undefined } }
-    }
-  );
+  assert.deepEqual(matchingCategories(filters), ["pod"]);
+  assert.deepEqual(filters.numberOf, { gt: 0 });
 });
 
 const line = (category, price, discount = 0) => ({
@@ -91,17 +75,21 @@ const promo = (names, discount = 10) => ({
   categories: { data: names.map((name) => ({ attributes: { name } })) }
 });
 
-test("pod lines never count toward the promocode threshold or discount", () => {
+test("pods count toward the threshold and take the discount for their category", () => {
   assert.equal(
     promocodeEligibleAmount([line("hookah", 600), line("pod", 900)], {
       hookah: { quantity: 1 },
       pod: { quantity: 1 }
     }),
-    600
+    1500
   );
   assert.equal(
-    cartLineDiscount(line("pod", 900).attributes, promo(["pod"])),
-    0
+    cartLineDiscount(line("pod", 900, 15).attributes, promo(["pod"])),
+    10
+  );
+  assert.equal(
+    cartLineDiscount(line("pod", 900, 15).attributes, promo(["hookah"])),
+    15
   );
   assert.equal(
     cartLineDiscount(line("hookah", 600).attributes, promo(["pod", "hookah"])),
@@ -109,7 +97,7 @@ test("pod lines never count toward the promocode threshold or discount", () => {
   );
 });
 
-test("load-more pagination builds filters through buildListFilters so the default exclusion survives", () => {
+test("load-more pagination builds filters through buildListFilters to preserve the stock filter", () => {
   const source = readFileSync(
     resolve(src, "componets/pages/ProductsPage.tsx"),
     "utf8"
@@ -125,10 +113,11 @@ test("load-more pagination builds filters through buildListFilters so the defaul
     defaultFilter: PROMO_LIST_FILTER,
     urlFilters: {}
   });
-  assert.deepEqual(filters.category.name.notIn, ["pod"]);
+  assert.deepEqual(filters.numberOf, { gt: 0 });
+  assert.deepEqual(matchingCategories(filters), ["coal", "pod"]);
 });
 
-test("the cart store exposes the eligible amount without pod lines", () => {
+test("the cart counts the full pod price toward the minimum before discounts", () => {
   const helpers = {
     ...load(resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")),
     ...load(resolve(src, "utils/helpers/stock.ts")),
@@ -146,11 +135,12 @@ test("the cart store exposes the eligible amount without pod lines", () => {
   })(resolve(src, "stores/cart.ts"));
   const cart = new Cart({ localization: { locale: "uk" }, modal: {} });
   appRequire("mobx").runInAction(() => {
-    cart.cart = [line("hookah", 600), line("pod", 900)];
+    cart.cart = [line("hookah", 600), line("pod", 900, 15)];
     cart.selectedProducts = { hookah: { quantity: 1 }, pod: { quantity: 1 } };
   });
   assert.equal(cart.amount, 1500);
-  assert.equal(cart.promocodeAmount, 600);
+  assert.equal(cart.promocodeAmount, 1500);
+  assert.equal(cart.amountWithDiscount, 1365);
 });
 
 const inCategory = (name, discount) => ({
@@ -158,21 +148,25 @@ const inCategory = (name, discount) => ({
   category: { data: { attributes: { name } } }
 });
 
-test("a pod never shows a discount and other categories keep theirs", () => {
-  assert.equal(effectiveDiscount(inCategory("pod", 15)), 0);
+test("product discounts work across categories", () => {
+  assert.equal(effectiveDiscount(inCategory("pod", 15)), 15);
   assert.equal(effectiveDiscount(inCategory("hookah", 15)), 15);
   assert.equal(effectiveDiscount(inCategory("hookah", "20")), 20);
   assert.equal(effectiveDiscount({ discount: 10 }), 10);
-  assert.equal(effectiveDiscount({ discount: 15 }, "pod"), 0);
   assert.equal(effectiveDiscount(null), 0);
 });
 
-test("the discount page filters pods out and the displays use the helper", () => {
+test("the discount page uses the shared filter and displays use the discount helper", () => {
   const page = readFileSync(
     resolve(src, "app/[locale]/discount-products/page.tsx"),
     "utf8"
   );
-  assert.match(page, /\.\.\.PROMO_LIST_FILTER/);
+  assert.match(page, /defaultFilter: DISCOUNT_LIST_FILTER/);
+  assert.match(page, /defaultFilter=\{DISCOUNT_LIST_FILTER\}/);
+  assert.deepEqual(DISCOUNT_LIST_FILTER, {
+    ...PROMO_LIST_FILTER,
+    discount: { gt: 1 }
+  });
   for (const file of [
     "componets/organisms/Card/index.tsx",
     "componets/organisms/ProductOverview/index.tsx",
@@ -187,7 +181,7 @@ test("the discount page filters pods out and the displays use the helper", () =>
   }
 });
 
-test("product JSON-LD offers a discounted pod at its full price", () => {
+test("product JSON-LD offers a pod at its discounted price", () => {
   const { buildProductJsonLd } = load(
     resolve(src, "utils/seo/productJsonLd.ts")
   );
@@ -199,11 +193,11 @@ test("product JSON-LD offers a discounted pod at its full price", () => {
       description: "Text",
       url: "https://example.com/item"
     }).offers.price;
-  assert.equal(offer("pod"), 1000);
+  assert.equal(offer("pod"), 850);
   assert.equal(offer("hookah"), 850);
 });
 
-test("the hub from-price ignores a pod discount", async () => {
+test("the hub from-price includes a pod discount", async () => {
   const { getCategoryMinPrice } = createLoader({
     "@/lib/server": {
       cachedQuery: async () => ({
@@ -214,6 +208,6 @@ test("the hub from-price ignores a pod discount", async () => {
       })
     }
   })(resolve(src, "lib/categoryPrice.ts"));
-  assert.equal(await getCategoryMinPrice("pod"), 1000);
+  assert.equal(await getCategoryMinPrice("pod"), 600);
   assert.equal(await getCategoryMinPrice("hookah"), 600);
 });

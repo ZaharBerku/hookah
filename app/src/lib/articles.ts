@@ -1,3 +1,4 @@
+import { guideMeta } from "@/guides/meta";
 import {
   GET_ARTICLES_QUERY,
   GET_ARTICLE_BY_SLUG_QUERY,
@@ -248,23 +249,31 @@ export const findArticleRedirect = async (
 const newestFirst = (a: ArticleCard, b: ArticleCard) =>
   b.publishedOn.localeCompare(a.publishedOn) || a.slug.localeCompare(b.slug);
 
+const slugTopic = (slug: string): ArticleTopic | undefined =>
+  Object.hasOwn(ARTICLE_TOPICS, slug) ? ARTICLE_TOPICS[slug] : undefined;
+
+const cardTopic = ({
+  slug,
+  category,
+  guide
+}: Pick<ArticleCard, "slug" | "category" | "guide">) =>
+  guideMeta(guide)?.topic ?? articleTopic(slug, category);
+
 export const pickRelated = (
   articles: ArticleCard[],
-  current: Pick<ArticleCard, "slug" | "category">,
+  current: Pick<ArticleCard, "slug" | "category" | "guide">,
   limit = 3
 ): ArticleCard[] => {
   const others = articles.filter(({ slug }) => slug !== current.slug);
-  if (!Object.hasOwn(ARTICLE_TOPICS, current.slug)) {
+  const topic = guideMeta(current.guide)?.topic ?? slugTopic(current.slug);
+  if (!topic) {
     return others
       .filter(({ category }) => category === current.category)
       .sort(newestFirst)
       .slice(0, limit);
   }
-  const topic = ARTICLE_TOPICS[current.slug];
   const ofTopic = (rows: ArticleCard[], wanted: ArticleTopic) =>
-    rows
-      .filter(({ slug, category }) => articleTopic(slug, category) === wanted)
-      .sort(newestFirst);
+    rows.filter((row) => cardTopic(row) === wanted).sort(newestFirst);
   const own = ofTopic(others, topic);
   if (own.length >= 2) {
     const ring = ofTopic(articles, topic);

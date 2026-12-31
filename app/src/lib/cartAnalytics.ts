@@ -1,3 +1,4 @@
+import type { CartPricing } from "@/stores/cartPricing";
 import type { CartPromo } from "@/stores/cartPromo";
 
 import type { Companion } from "@/lib/companionProducts";
@@ -19,6 +20,7 @@ export type CartFacts = {
   cart: { attributes?: any }[];
   selectedProducts: Record<string, { quantity?: unknown; attributes?: any }>;
   promocode?: unknown;
+  personal?: Pick<CartPricing, "active" | "blocked" | "quote">;
   promo?: Pick<CartPromo, "blocked" | "cost" | "withCheckedAddition">;
 };
 
@@ -102,9 +104,18 @@ function lineOf(
   ) {
     return null;
   }
-  const quoted = cart.promo?.cost?.lines.find(
-    (line) => line.compositeId === compositeId
-  );
+  if (cart.personal?.blocked) return null;
+  const quoted = (
+    cart.personal?.active ? cart.personal.quote : cart.promo?.cost
+  )?.lines.find((line) => line.compositeId === compositeId);
+  if (
+    cart.personal?.active &&
+    (!quoted ||
+      quoted.quantity !== quantityOf(cart, compositeId) ||
+      !Number.isSafeInteger(quoted.unitKop) ||
+      quoted.unitKop < 0)
+  )
+    return null;
   const price = quoted
     ? quoted.unitKop / 100
     : calculeteAmountWithDiscount(listPrice, discount);
@@ -122,8 +133,8 @@ function lineOf(
     },
     total:
       quoted?.quantity === quantity
-        ? quoted.totalKop / 100
-        : quoted?.status === "cost"
+        ? ("lineKop" in quoted ? quoted.lineKop : quoted.totalKop) / 100
+        : quoted && ("lineKop" in quoted || quoted.status === "cost")
           ? (quoted.unitKop * quantity) / 100
           : Math.floor(price * quantity)
   };
@@ -243,7 +254,9 @@ export function takeCheckoutEntry(): CheckoutEntry {
 
 export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
   try {
-    if (cart.promo?.blocked) return;
+    if (cart.promo?.blocked || cart.personal?.blocked) return;
+    const quote = cart.personal?.quote ?? cart.promo?.cost;
+    if (quote?.totalKop === null) return;
     const lines = Object.keys(cart.selectedProducts)
       .map((compositeId) =>
         lineOf(cart, compositeId, quantityOf(cart, compositeId))
@@ -252,7 +265,7 @@ export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
     if (lines.length) {
       trackCommerceEvent("begin_checkout", {
         ...basketOf(lines),
-        ...(cart.promo?.cost && { value: cart.promo.cost.totalKop / 100 }),
+        ...(quote && { value: quote.totalKop / 100 }),
         checkout_entry: entry
       });
     }
@@ -270,6 +283,18 @@ export function readReceipt(value: unknown): OrderReceipt | null {
   if (!value || typeof value !== "object") return null;
   const receipt = value as Record<string, unknown>;
   if (
+    (receipt.packingState !== undefined &&
+      (!["none", "fixed", "final"].includes(String(receipt.packingState)) ||
+        typeof receipt.goodsKop !== "number" ||
+        !Number.isSafeInteger(receipt.goodsKop) ||
+        receipt.goodsKop < 0 ||
+        typeof receipt.packingKop !== "number" ||
+        !Number.isSafeInteger(receipt.packingKop) ||
+        receipt.packingKop < 0 ||
+        (receipt.packingState === "none" && receipt.packingKop !== 0) ||
+        !Number.isSafeInteger(receipt.totalKop) ||
+        receipt.totalKop !== receipt.goodsKop + receipt.packingKop ||
+        receipt.totalKop / 100 !== receipt.value)) ||
     !nonEmpty(receipt.transaction_id) ||
     receipt.currency !== "UAH" ||
     typeof receipt.value !== "number" ||
@@ -337,7 +362,7 @@ function claimPurchase(transactionId: string) {
   return true;
 }
 
-/** Reports a server-accepted order once; call before the cart is cleared. */
+/** Uses the submitted cart even when the purchase claim finishes after checkout. */
 export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
   try {
     const receipt = readReceipt(serverReceipt);

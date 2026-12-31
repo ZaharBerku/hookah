@@ -10,9 +10,21 @@ import orderUk from "../../messages/order-uk.json";
 
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const OPEN_STATUSES = new Set([orderUk.processing, "V_obrobczi"]);
+const CONFIRMED_STATUSES = new Set([orderUk.confirmed, "Pidtverdzheno"]);
 
-export const isOpenOrder = (status: unknown) =>
-  OPEN_STATUSES.has(status as string);
+export const isOpenOrder = ({
+  status,
+  statusChangedBy,
+  stockReserved
+}: {
+  status: string;
+  statusChangedBy?: string | null;
+  stockReserved?: boolean | null;
+}) =>
+  OPEN_STATUSES.has(status) ||
+  (CONFIRMED_STATUSES.has(status) &&
+    statusChangedBy === "system" &&
+    stockReserved === true);
 
 export type GraphqlOptions = { recovery?: boolean };
 
@@ -31,7 +43,7 @@ const toNumber = (value: unknown) =>
     ? Number(value)
     : NaN;
 
-const parseStoredItems = (order: unknown): StoredOrderItem[] => {
+const readStoredItems = (order: unknown): any[] => {
   let items = order;
   if (typeof order === "string") {
     try {
@@ -41,16 +53,34 @@ const parseStoredItems = (order: unknown): StoredOrderItem[] => {
     }
   }
   if (!Array.isArray(items)) throw new Error("The stored items are not a list");
-  return items.map((item: any) => ({
-    id: item?.id == null ? null : Number(item.id),
-    compositeId: item?.compositeId || null,
-    odId: item?.odId == null ? null : Number(item.odId),
-    name: typeof item?.name === "string" ? item.name : "",
-    price: toNumber(item?.price),
-    discount: item?.discount ? toNumber(item.discount) : 0,
-    quantity: toNumber(item?.quantity),
-    promoPricing: item?.promoPricing
-  }));
+  return items;
+};
+
+const parseStoredItems = (
+  order: unknown,
+  originalItems: unknown
+): { items: StoredOrderItem[]; pendingPacking: boolean } => {
+  const current = readStoredItems(order);
+  const items =
+    originalItems != null && current.some((item) => item?.salePricing)
+      ? readStoredItems(originalItems).filter((item) => !item?.added)
+      : current;
+  return {
+    pendingPacking: items.some(
+      (item) => item?.packingPending === true && item?.salePricing
+    ),
+    items: items.map((item: any) => ({
+      id: item?.id == null ? null : Number(item.id),
+      compositeId: item?.compositeId || null,
+      odId: item?.odId == null ? null : Number(item.odId),
+      name: typeof item?.name === "string" ? item.name : "",
+      price: toNumber(item?.price),
+      discount: item?.discount ? toNumber(item.discount) : 0,
+      quantity: toNumber(item?.quantity),
+      salePricing: item?.salePricing,
+      promoPricing: item?.promoPricing
+    }))
+  };
 };
 
 const inTurn = <T>(first: T[], second: T[]): T[] =>
@@ -73,6 +103,7 @@ export const buildStoredOrderPosts = (
 ) =>
   buildOrderPosts({
     orderId: String(orderId),
+    confirmed: CONFIRMED_STATUSES.has(stored.status ?? stored.orderStatus),
     firstName: stored.name,
     lastName: stored.lastName ?? "",
     city: stored.address,
@@ -82,7 +113,7 @@ export const buildStoredOrderPosts = (
     street: stored.street,
     house: stored.house,
     apartment: stored.apartment,
-    items: parseStoredItems(stored.order),
+    ...parseStoredItems(stored.order, stored.originalItems),
     promocode: stored.promocode,
     promocodeDiscount: stored.promocodeDiscount,
     adminUrl: adminOrderUrl(stored.documentId),
@@ -184,7 +215,7 @@ export const createOrderNotifier = (deps: NotifierDeps) => {
       if (state.markFailed || !deps.canSweep?.()) break;
       const outcome = await notify(attributes, String(id), {
         finishOnly:
-          !isOpenOrder(attributes.status) || attributes.stockReserved !== true
+          !isOpenOrder(attributes) || attributes.stockReserved !== true
       });
       if (outcome === "sent") summary.sent += 1;
       else if (outcome === "failed") summary.failed += 1;

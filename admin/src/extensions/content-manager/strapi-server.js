@@ -1,5 +1,8 @@
 "use strict";
 
+const { installOrderOutput } = require("./order-output");
+const { installOrderQuery } = require("./order-query");
+const { managedOrderFields } = require("../../admin/order-form.mjs");
 const { ORDER_UID } = require("../../api/order/utils/order-domain");
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
 const { DRAFT_VERSION, BULK_VERSIONS, INHERITED_ASSIGNMENT_VERSION } = require("../../compatibility/draft-version.mjs");
@@ -14,6 +17,21 @@ const { installOwnerReview } = require("../../compatibility/owner-review");
 const hasRevision = (model) => model === PRODUCT || model === SET;
 
 module.exports = (plugin) => {
+  const types = plugin.controllers["content-types"];
+  for (const action of ["findContentTypeConfiguration", "updateContentTypeConfiguration"]) {
+    const handle = types[action];
+    types[action] = async function (ctx) {
+      const result = await handle.call(this, ctx);
+      const metadata = ctx.body?.data?.contentType?.metadatas;
+      if (ctx.params.uid === ORDER_UID && metadata) {
+        for (const name of managedOrderFields) {
+          const field = metadata[name];
+          if (field?.edit) metadata[name] = { ...field, edit: { ...field.edit, editable: false } };
+        }
+      }
+      return result;
+    };
+  }
   const init = plugin.controllers.init;
   plugin.controllers.init = {
     ...init,
@@ -73,6 +91,8 @@ module.exports = (plugin) => {
     const handle = handlers[action];
     handlers[action] = async function (ctx) {
       if (ctx.params.model === ORDER_UID && action === "update" && ctx.request.body) {
+        ctx.state.orderRevision = ctx.request.body.orderRevision;
+        delete ctx.request.body.orderRevision;
         ctx.state.orderStatusVersion = ctx.request.body.orderStatusVersion;
         delete ctx.request.body.orderStatusVersion;
       }
@@ -114,6 +134,8 @@ module.exports = (plugin) => {
       });
     };
   }
+  installOrderOutput(plugin);
+  installOrderQuery(plugin);
   installBulkVersionCheck(plugin);
   installOwnerReview(handlers);
   return plugin;

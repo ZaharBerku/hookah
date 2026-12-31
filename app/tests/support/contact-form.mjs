@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 
 import { createHookRunner, deferred, flush } from "./hook-runner.mjs";
-import { createLoader, src } from "./load-tsx.mjs";
+import { appRequire, createLoader, src } from "./load-tsx.mjs";
 
 export const walk = (node, visit) => {
   if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
@@ -10,14 +10,31 @@ export const walk = (node, visit) => {
   walk(node.props?.children, visit);
 };
 
-export const mountForm = ({ phone = false } = {}) => {
+export const mountForm = ({
+  phone = false,
+  onEdit,
+  checkout,
+  submission,
+  settlementLookup,
+  locale = "uk",
+  privateLookup = false,
+  deliveryOnly = false
+} = {}) => {
   const runner = createHookRunner();
+  const formRunner = createHookRunner();
+  const useFormik =
+    checkout &&
+    createLoader({
+      react: { ...appRequire("react"), ...formRunner.react }
+    })(appRequire.resolve("formik/dist/formik.cjs.development.js")).useFormik;
   const branchLookups = [];
   const settlementBranches = {};
   const settlements = [];
   const requests = [];
+  const methods = [];
   const screen = { phone };
   const map = { status: "idle", opens: 0, cancels: 0 };
+  const submitButton = { current: {} };
   const estimate = {};
   const list = {
     data: [],
@@ -38,38 +55,45 @@ export const mountForm = ({ phone = false } = {}) => {
     handleChange: () => {},
     setFieldValue: (field, value) => {
       formik.values[field] = value;
-    }
+    },
+    setFormikState: (update) =>
+      Object.assign(formik.values, update(formik).values)
   };
   const element = (type, props) => ({ type, props });
+  const respond = async (method, params, signal) => {
+    methods.push(method);
+    requests.push(params);
+    if (params.warehouseRef) {
+      const lookup = deferred();
+      branchLookups.push({ ref: params.warehouseRef, signal, ...lookup });
+      return { data: await lookup.promise };
+    }
+    if (params.cityName) {
+      return {
+        data: settlementLookup
+          ? await settlementLookup(params, signal)
+          : { success: true, data: [{ Addresses: settlements }] }
+      };
+    }
+    return {
+      data: {
+        success: true,
+        data: settlementBranches[params.settlementRef] ?? []
+      }
+    };
+  };
   const { ContactForm } = createLoader({
     react: runner.react,
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
     axios: {
       __esModule: true,
       default: {
-        get: async (url, { params }) => {
-          requests.push(params);
-          if (params.warehouseRef) {
-            const lookup = deferred();
-            branchLookups.push({ ref: params.warehouseRef, ...lookup });
-            return { data: await lookup.promise };
-          }
-          if (params.cityName) {
-            return {
-              data: { success: true, data: [{ Addresses: settlements }] }
-            };
-          }
-          return {
-            data: {
-              success: true,
-              data: settlementBranches[params.settlementRef] ?? []
-            }
-          };
-        }
+        post: (url, params, { signal }) => respond("POST", params, signal),
+        get: (url, { params, signal }) => respond("GET", params, signal)
       }
     },
     "next-intl": {
-      useLocale: () => "uk",
+      useLocale: () => locale,
       useTranslations: () => (key) => key
     },
     "@/componets/atoms": {
@@ -80,7 +104,10 @@ export const mountForm = ({ phone = false } = {}) => {
     },
     "@/componets/molecules": { Autocomplete: "Autocomplete" },
     "@/hooks/index": {
-      useAsyncList: () => list,
+      useAsyncList: ({ asyncFunction }) => {
+        list.search = asyncFunction;
+        return list;
+      },
       useMediaQuery: () => screen.phone
     },
     "@/lib/storefrontAnalytics": { trackBranchMap: () => {} },
@@ -109,10 +136,26 @@ export const mountForm = ({ phone = false } = {}) => {
   })(resolve(src, "componets/organisms/ContactForm/index.tsx"));
 
   const view = () => {
+    if (checkout)
+      Object.assign(
+        formik,
+        formRunner.render(() => useFormik(checkout))
+      );
     const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
-      runner.render(() => ContactForm({ formik })),
+      runner.render(() =>
+        ContactForm({
+          formik,
+          onEdit,
+          privateLookup,
+          deliveryOnly,
+          submitButton,
+          ...submission?.()
+        })
+      ),
       (node) => {
+        if (node.type === "Field" || node.type === "FieldFormat")
+          fields[node.props.name] = node.props;
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
         if (node.type === "PickerField") {
           fields.pickers[node.props.label.split(".").at(-1)] = node.props;
@@ -124,12 +167,22 @@ export const mountForm = ({ phone = false } = {}) => {
         if (node.type === "button" && node.props["aria-haspopup"]) {
           fields.mapButton = node.props;
         }
+        if (
+          node.type === "button" &&
+          node.props.children === "warehouseStatus.retry"
+        )
+          fields.retry = node.props;
         if (node.props?.role === "status") {
           fields.statuses.push(node.props.children);
         }
         if (node.props?.role === "alert") {
           fields.alerts.push(node.props.children);
         }
+        if (
+          node.type === "p" &&
+          node.props.children?.startsWith?.("branchMap.")
+        )
+          fields.mapStatus = node.props;
       }
     );
     return fields;
@@ -156,12 +209,18 @@ export const mountForm = ({ phone = false } = {}) => {
   view();
   return {
     view,
+    unmount: () => {
+      runner.unmount();
+      formRunner.unmount();
+    },
     map,
+    submitButton,
     screen,
     estimate,
     formik,
     list,
     requests,
+    methods,
     branchLookups,
     settlementBranches,
     settlements,

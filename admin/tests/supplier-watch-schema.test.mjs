@@ -66,6 +66,7 @@ describe("supplier watch content types", () => {
       "lastScheduledRunAt",
       "lastScheduledRunStatus",
       "watches",
+      "dealerFullRunId",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch").attributes), [
       "supplier",
@@ -107,6 +108,7 @@ describe("supplier watch content types", () => {
       "lastPageError",
       "lastPageAt",
       "supplierKey",
+      "dealerEvidence",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-link").attributes), ["product", "supplierItem", "supplierOption", "linkKey"]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch-settings").attributes), [
@@ -150,6 +152,30 @@ describe("supplier watch content types", () => {
     ]);
     assert.deepEqual(schema.attributes.supplierKey, { type: "string", private: true });
     assert.deepEqual(schema.config.metadatas.supplierKey.edit, { visible: false, editable: false });
+  });
+
+  test("dealer evidence schema", () => {
+    const schema = schemaOf("supplier-item");
+    assert.deepEqual(schema.attributes.dealerEvidence, { type: "json", private: true });
+    assert.deepEqual(schema.config.metadatas.dealerEvidence, {
+      edit: { visible: false, editable: false },
+      list: { searchable: false, sortable: false },
+    });
+    const types = readFileSync(join(APP_DIR, "types/generated/contentTypes.d.ts"), "utf8");
+    const item = types.slice(types.indexOf("export interface ApiSupplierItemSupplierItem"), types.indexOf("export interface ApiSupplierLinkSupplierLink"));
+    assert.match(item, /dealerEvidence: Schema\.Attribute\.JSON & Schema\.Attribute\.Private;/);
+  });
+
+  test("full-run ID schema", () => {
+    const schema = schemaOf("supplier");
+    assert.deepEqual(schema.attributes.dealerFullRunId, { type: "string", private: true });
+    assert.deepEqual(schema.config.metadatas.dealerFullRunId, {
+      edit: { visible: false, editable: false },
+      list: { searchable: false, sortable: false },
+    });
+    const types = readFileSync(join(APP_DIR, "types/generated/contentTypes.d.ts"), "utf8");
+    const supplier = types.slice(types.indexOf("export interface ApiSupplierSupplier "), types.indexOf("export interface ApiTasteTaste"));
+    assert.match(supplier, /dealerFullRunId: Schema\.Attribute\.String & Schema\.Attribute\.Private;/);
   });
 
   test("a supplier link is unique per product and supplier item and names the product by documentId", () => {
@@ -652,6 +678,29 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(deniedDelete.isError, undefined, JSON.stringify(deniedDelete));
     assert.equal(await documents(SUPPLIER_ITEM_UID).findOne({ documentId: item }), null);
     assert.doesNotMatch(JSON.stringify(deniedDelete), /costPrice|costChangedAt/);
+  });
+
+  test("dealer evidence schema is stored as JSON and hidden in the Content Manager", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Evidence storage", baseUrl: "https://evidence.example/" } });
+    const evidence = { externalId: "evidence-1", checkedCostKop: 13000, colors: [{ name: "Синий", colorSku: "00817-B" }], stormSku: null };
+    const old = await documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "evidence-0" } });
+    const item = await documents(SUPPLIER_ITEM_UID).create({
+      data: { supplier: supplier.documentId, externalId: "evidence-1", dealerEvidence: evidence },
+    });
+    const stored = async ({ id }) => (await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id } })).dealerEvidence;
+    assert.equal(await stored(old), null);
+    assert.deepEqual(await stored(item), evidence);
+
+    const form = await admin("GET", `/content-manager/content-types/${SUPPLIER_ITEM_UID}/configuration`);
+    assert.equal(form.status, 200, JSON.stringify(form.body));
+    const { metadatas, layouts } = form.body.data.contentType;
+    const unlabelled = ({ label, ...meta }) => meta;
+    assert.deepEqual(unlabelled(metadatas.dealerEvidence.edit), unlabelled(metadatas.supplierKey.edit));
+    assert.deepEqual([metadatas.dealerEvidence.edit.visible, metadatas.dealerEvidence.edit.editable], [false, false]);
+    assert.deepEqual(unlabelled(metadatas.dealerEvidence.list), unlabelled(metadatas.supplierKey.list));
+    assert.deepEqual([metadatas.dealerEvidence.list.searchable, metadatas.dealerEvidence.list.sortable], [false, false]);
+    assert.equal(layouts.list.includes("dealerEvidence"), false);
+    assert.equal(JSON.stringify(layouts.edit).includes("dealerEvidence"), JSON.stringify(layouts.edit).includes("supplierKey"));
   });
 
   test("MCP returns the private product fields but cannot write them", async () => {

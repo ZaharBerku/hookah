@@ -73,8 +73,6 @@ const setUp = (rows = [], fill = []) => {
     ...load(join(src, "utils/catalog/catalogLandings.ts")),
     ...load(join(src, "utils/catalog/landingSelections.ts")),
     ...load(join(src, "utils/catalog/filters.ts")),
-    ...load(join(src, "utils/catalog/categories.ts")),
-    ...load(join(src, "query/schema.ts")),
     tagsOf
   };
 };
@@ -215,6 +213,15 @@ test("a list across categories tags its page with each product it shows", async 
   const inPromo = [...shown, "catalog:lists", "catalog:lists:promo"];
   assert.deepEqual(await promo({}), inPromo);
   assert.deepEqual(
+    await promo({}, structuredClone(PROMO_LIST_FILTER)),
+    inPromo
+  );
+  assert.deepEqual(
+    await promo({}, { ...PROMO_LIST_FILTER, price: { gt: 500 } }),
+    [...shown, ...UNNAMED]
+  );
+  assert.deepEqual(await promo({}, {}), [...shown, ...UNNAMED]);
+  assert.deepEqual(
     await promo({}, { discount: { gt: 1 }, ...PROMO_LIST_FILTER }),
     inPromo
   );
@@ -320,18 +327,4 @@ test("a city selection is refreshed with the products it shows and with stock mo
     "catalog:lists:fixed",
     ...numbers(coal)
   ]);
-});
-
-test("the home lists leave out exactly the categories their page tag stands for", () => {
-  const { GET_ALL_PRODUCTS_QUERY, NO_PROMO_CATEGORIES, PROMO_LIST_FILTER } =
-    setUp();
-  const lists =
-    GET_ALL_PRODUCTS_QUERY.loc.source.body.match(/notIn: \[[^\]]*\]/g);
-  assert.equal(lists.length, 3);
-  for (const list of lists) {
-    assert.equal(list, `notIn: ${JSON.stringify([...NO_PROMO_CATEGORIES])}`);
-  }
-  assert.deepEqual(PROMO_LIST_FILTER.category, {
-    name: { notIn: [...NO_PROMO_CATEGORIES] }
-  });
 });

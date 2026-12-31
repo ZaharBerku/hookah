@@ -1,5 +1,6 @@
 "use strict";
 
+const { RECIPIENT_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
 const { createHash } = require("node:crypto");
 const { ORDER_UID, ACTIVE, STATUS, advancesTracking } = require("../api/order/utils/order-domain");
 
@@ -98,12 +99,10 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
   }
 });
 
-const RECIPIENT_FIELDS = [
-  "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street", "house", "apartment",
-];
-
-const recipientKey = (order) =>
-  createHash("sha256").update(JSON.stringify(RECIPIENT_FIELDS.map((field) => order[field]))).digest("hex");
+const recipientKey = (order) => {
+  const recipient = deliveryRecipient(order);
+  return createHash("sha256").update(JSON.stringify(RECIPIENT_FIELDS.map((field) => recipient[field]))).digest("hex");
+};
 
 const statusStamp = ({ orderStatus, statusChangedAt }) =>
   JSON.stringify([orderStatus, statusChangedAt == null ? null : new Date(statusChangedAt)]);
@@ -148,9 +147,14 @@ const trackingRows = (db) => db(TRACKING)
   .leftJoin(SHIPMENTS, TRACKING + ".order_id", SHIPMENTS + ".order_id")
   .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for", "collected_for", "positions");
 
-const readTracking = async (db, orderId) => {
-  const rows = await trackingRows(db).where(TRACKING + ".order_id", orderId).orderBy("slot");
+const readTracking = async (db, orderId, { includeState = false } = {}) => {
+  const query = trackingRows(db).where(TRACKING + ".order_id", orderId).orderBy("slot");
+  if (includeState) query.select("settled_at", "failed_for", "status_stamp");
+  const rows = await query;
   return {
+    ...(includeState && {
+      settled: rows[0]?.settled_at != null, failedFor: rows[0]?.failed_for, stamp: rows[0]?.status_stamp,
+    }),
     version: rows[0]?.version ?? 0,
     total: rows[0]?.total ?? 0,
     shipments: rows.filter((row) => row.slot != null).map((row) => ({

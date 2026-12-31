@@ -1610,7 +1610,8 @@ test("the sweep looks for new reserved orders and for claimed ones in any status
   }
   assert.match(fresh, /notifyClaimedAt: \{null: true\}/);
   assert.match(fresh, /stockReserved: \{eq: true\}/);
-  assert.match(fresh, /orderStatus: \{eq: "В обробці"\}/);
+  assert.match(fresh, /orderStatus: \{in: \["В обробці", "Підтверджено"\]\}/);
+  assert.doesNotMatch(fresh + claimed, /contactMode|checkoutVersion/);
   assert.match(fresh, /sort: "createdAt:asc"/);
   assert.match(claimed, /notifyClaimedAt: \{notNull: true\}/);
   assert.doesNotMatch(claimed, /orderStatus: \{/);
@@ -2933,4 +2934,52 @@ test("quoted price changes are definitive and require a fresh order confirmation
     calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
     1
   );
+});
+
+test("a legacy cost lookup after staff edits returns the original receipt without added lines", async () => {
+  const confirmation = { promocode: "WINTER", promoQuoteId: "a".repeat(64) };
+  const original = {
+    compositeId: "10-bamboo",
+    name: "Bamboo",
+    price: 123.45,
+    discount: 0,
+    quantity: 2,
+    promoPricing: { status: "cost", packingKop: 2000 }
+  };
+  const extra = {
+    ...original,
+    compositeId: "20-coal",
+    quantity: 1,
+    added: true
+  };
+  const requestHash = hashOf([["10-bamboo", 2]], confirmation);
+  for (const originalItems of [
+    [original, extra],
+    JSON.stringify([original, extra])
+  ]) {
+    lookupReturns(
+      existingOrder({
+        requestHash,
+        notifiedAt: "2026-01-02T03:04:05.000Z",
+        order: [extra],
+        originalItems
+      })
+    );
+    const replay = await placeOrder(
+      request({ ...confirmation, replayOnly: true }),
+      deps()
+    );
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.receipt.value, 266.9);
+    assert.equal(replay.body.receipt.packing, 20);
+    assert.deepEqual(replay.body.receipt.items, [
+      {
+        item_id: original.compositeId,
+        item_name: "Bamboo",
+        price: 123.45,
+        quantity: 2
+      }
+    ]);
+  }
+  assert.equal(created().length, 0);
 });

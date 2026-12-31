@@ -633,3 +633,11 @@ test("incomeCells carries only a partial refund of an order that is not cancelle
   assert.equal(refunded({ refund: "full", orderStatus: "Виконано" }), "");
   assert.equal(refunded({ refund: null, orderStatus: "Виконано" }), "");
 });
+
+test("incomeCells carries the delivery loss whatever the status of the order", () => {
+  const loss = (extra) => incomeCells(baseOrder(extra)).deliveryLoss;
+  assert.equal(loss({ deliveryLoss: 180 }), 180);
+  assert.equal(loss({ deliveryLoss: 180, orderStatus: "Скасовано", cancelReason: "client_refused" }), 180);
+  assert.equal(loss({ deliveryLoss: 180, orderStatus: "Виконано", refund: "full" }), 180);
+  for (const deliveryLoss of [null, undefined, 0, -5]) assert.equal(loss({ deliveryLoss }), "", String(deliveryLoss));
+});

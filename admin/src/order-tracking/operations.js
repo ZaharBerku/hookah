@@ -1,5 +1,10 @@
 "use strict";
 
+const { currentSale, dispatchHeld, recordCarrierProgress, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { packingAssignment } = require("./packed");
+const { REPLIES } = require("../order-telegram/texts");
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+
 const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
@@ -7,8 +12,9 @@ const { queueOrderReport } = require("../order-report/events");
 const { ORDER_COMMENT_UID, STATUS } = require("../api/order/utils/order-domain");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { queuePushSync } = require("./push");
+const { correctReceipt } = require("./collection");
 const {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, COMMANDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { replies } = require("./uk");
 
@@ -128,7 +134,8 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
 };
 
 const applyTracking = (strapi, orderId, command, { messageId, comment, actor, admin, now, unchecked, matchesPost, mismatch }) =>
-  runLockedOrder(strapi, orderId, async ({ trx, row, orders }) => {
+  runLockedOrder(strapi, orderId, async (context) => {
+    const { trx, row, orders } = context;
     const [event] = await trx(COMMANDS).insert({ order_id: orderId, message_id: messageId })
       .onConflict("message_id").ignore().returning("message_id");
     if (!event) return { outcome: "duplicate" };
@@ -141,7 +148,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
 
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", ...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
+      select: ["id", ...SHIPPING_FIELDS, "orderStatus", "statusChangedAt"],
     });
     const recipient = recipientKey(order);
     const state = await readTracking(trx, orderId);
@@ -161,16 +168,28 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
     if (command.kind !== "remove" && !ACTIVE.includes(status)) {
       return reject(status === STATUS.cancelled ? replies.closed : replies.inactive);
     }
+    const assigning = ["add", "replace", "positions", "total"].includes(command.kind);
+    const sale = assigning ? await currentSale(strapi, context) : null;
+    const parcels = sale?.privateTerms.parcels;
+    let binding;
+    if (parcels) {
+      binding = await packingAssignment(strapi, context, state.shipments, command, parcels);
+      if (!binding) return reject(replies.packing);
+    }
     if (command.positions) {
       if (matchesPost && !(await matchesPost({
         id: orderId, orderStatus: status, order: row[orders.columns.order], originalItems: row[orders.columns.originalItems],
       }))) return reject(mismatch);
-      const problem = validatePositions(row, orders.columns, state.shipments, command);
+      const problem = !parcels && validatePositions(row, orders.columns, state.shipments, command);
       if (problem) return problem;
       if (state.shipments.some(({ slot, ttn }) => slot === command.slot && ttn === command.ttn)) {
         command = { ...command, kind: "positions" };
       }
     }
+    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context, sale)) {
+      return reject(status === STATUS.shipped ? replies.shippedHold : REPLIES.dispatchHeld);
+    }
+    if (binding) command = { ...command, positions: binding.positions };
     const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
@@ -181,6 +200,21 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
     }
     const result = await mutate(trx, orderId, state, command, recipient, order);
     if (result.outcome === "tracking") {
+      await binding?.save();
+      if (["remove", "total", "replace", "verify"].includes(command.kind)) {
+        const shipments = command.kind === "verify"
+          ? state.shipments.map((entry) => entry.slot === command.slot ? { ...entry, confirmedFor: recipient } : entry)
+          : state.shipments;
+        await recordCarrierProgress(strapi, context, { verified: verifiedHandoff(shipments, recipient, now().getTime()) });
+        if (["remove", "total"].includes(command.kind) && !await trx(SHIPMENTS).where({ order_id: orderId }).first("slot")) {
+          await retireTrackedProposal(strapi, context);
+        }
+      }
+      const mayHaveMoved = ["add", "replace", "remove", "total"].includes(command.kind) && state.version > 0;
+      const edited = command.kind === "positions" &&
+        state.shipments.some(({ slot, collectedFor }) => slot === command.slot && collectedFor === recipient);
+      const corrected = (mayHaveMoved || edited) &&
+        await correctReceipt(strapi, context, order, state.shipments, now().getTime());
       if (comment) {
         const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
           where: { id: comment.id },
@@ -191,7 +225,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
       queueActiveRefresh(strapi);
       queuePushSync(strapi);
       // Commands can clear a receipt, but only a carrier poll can create one.
-      if (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live") {
+      if (corrected || (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live")) {
         queueOrderReport(strapi, orderId);
       }
     }

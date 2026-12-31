@@ -159,8 +159,8 @@ const fixture = ({
   const refresh = cart.refetchProductsInTheCart();
   assert.ok(cart.promo, "cart must own the promo decision");
   const disconnect = cart.promo.connect();
-  const render = () =>
-    renderToStaticMarkup(React.createElement(PromocodeField));
+  const render = (props) =>
+    renderToStaticMarkup(React.createElement(PromocodeField, props));
   return {
     cart,
     previews,
@@ -421,10 +421,10 @@ test("insufficient stock keeps the promo cookie, refreshes once and rechecks aft
 
 test("a rejected code or minimum is distinct from stock, retains the typed value and requires a decision", async () => {
   for (const error of ["PROMOCODE_INVALID", "PROMOCODE_MIN_AMOUNT"]) {
-    const f = fixture({ rows: [row("101-x"), row("pod", 1000, 1, "pod")] });
+    const f = fixture({ rows: [row("101-x"), row("pod", 100, 1, "pod")] });
     f.refreshes[0].answer();
     await f.refresh;
-    assert.equal(f.cart.promocodeAmount, 798);
+    assert.equal(f.cart.promocodeAmount, 898);
     f.previews[0].answer({ error, minAmount: 1000 }, 400);
     await setImmediate();
     assert.equal(f.field().value, "WINTER");
@@ -665,5 +665,18 @@ test("a promo preview that no longer belongs to this tab cannot overwrite the co
   assert.equal(f.cart.promo.quote, null);
   assert.equal(f.cookie(), "SECOND");
   assert.equal(f.previews.at(-1).body.name, "SECOND");
+  f.disconnect();
+});
+
+test("pending lookup suppresses contradictory stock and code guidance while allowing correction", async () => {
+  const f = fixture();
+  const messages = appRequire("./messages/checkout-read.json").uk;
+  f.refreshes[0].answer([row("101-x", 399, 1)]);
+  await f.refresh;
+  assert.ok(f.render().includes(messages.stock));
+  assert.ok(!f.render({ lookup: true }).includes(messages.stock));
+  f.edit("LAST");
+  assert.ok(!f.render({ lookup: true }).includes(messages.applyOrRemove));
+  assert.equal(f.field().disabled, false);
   f.disconnect();
 });

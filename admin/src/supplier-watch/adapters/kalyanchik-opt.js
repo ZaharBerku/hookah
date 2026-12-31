@@ -1,8 +1,9 @@
 "use strict";
 
-const { DomUtils, parseDOM } = require("htmlparser2");
+const { DomUtils, Parser, parseDOM } = require("htmlparser2");
 const { ParseError, attribute, hasClass, openingTags, stripNonContent, textOf } = require("../html");
 const { fieldValue, productImages, sectionBetween, variantOptions } = require("./kalyanchik-page");
+const { readVariantTable } = require("./kalyanchik-variants");
 
 const NAME = "kalyanchik-opt";
 const HOST = "opt.kalyanchik.ua";
@@ -32,6 +33,7 @@ const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d
 const DEALER_PRICE = new RegExp(`^Ваша\\s+ц[еі]на(?:\\s*:\\s*|\\s+)${PRICE_NUMBER.source}\\s*грн\\.?$`, "iu");
 const CARD_RRP_PRICE = new RegExp(`^Р[\\s\\u200b]*Р[\\s\\u200b]*Ц[\\s\\u200b]*:?[\\s\\u200b]*(${PRICE_NUMBER.source})\\s*грн\\.?$`, "iu");
 const STRUCK_PRICE = new RegExp(`^${PRICE_NUMBER.source}(?:\\s*грн\\.?)?$`, "iu");
+const CLOSING_TAG_END = /^[ \t\n\f\r]*>/;
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
@@ -307,7 +309,7 @@ const singlePrice = (priceText) => {
   return value > 0 && value <= MAX_PRICE ? value : null;
 };
 
-const dealerCardPrice = (root) => {
+const dealerCardAmounts = (root) => {
   const invalid = { price: null, rrp: null, rrpInvalid: true };
   const options = DomUtils.findAll((node) => nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? []);
   for (const node of options) DomUtils.removeElement(node);
@@ -345,19 +347,47 @@ const dealerCardPrice = (root) => {
   return { price, rrp };
 };
 
-const cardPrice = (card, { dealer = false } = {}) => {
+const dealerCardPrice = (root, openRow) => {
+  const variants = readVariantTable(root, openRow);
+  return { ...dealerCardAmounts(root), variants };
+};
+
+const cardPrice = (card, { dealer = false, openRow = null } = {}) => {
   // Rewriting </p> closes the guest price span but would cut off the nested dealer price.
   const markup = dealer ? card : card.replace(
     /(<span\b[^>]*>)([^<]*)<\/p\s*>/gi,
     (match, tag, value) => hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
   );
   const [root] = parseDOM(markup);
-  if (!root) return { price: null, ...(dealer ? { rrp: null } : {}) };
-  if (dealer) return dealerCardPrice(root);
+  if (!root) return { price: null, ...(dealer ? { rrp: null, variants: readVariantTable(null) } : {}) };
+  if (dealer) return dealerCardPrice(root, openRow);
   const blocks = priceBlocks([root]);
   const price = blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
   const hasPrice = DomUtils.findOne((node) => nodeHasClass(node, CARD_PRICE_CLASS), [root]);
   return { price, invalid: price === null && Boolean(hasPrice) };
+};
+
+// The parser closes what is still open when its input ends and reports a closing tag at the space after its name, so a card
+// is whole, and a cell of the table row left open counts in `openRow`, only when its own closing tag was written up to its bracket.
+const cardExtent = (card) => {
+  const open = [];
+  let whole = null;
+  const parser = new Parser({
+    onopentag: (name) => {
+      open.push({ name, closed: 0 });
+    },
+    onclosetag: () => {
+      const ended = open.pop();
+      const row = open[open.length - 1];
+      if (!row) whole ??= CLOSING_TAG_END.test(card.slice(parser.endIndex));
+      if (row?.name !== "tr" || row.closed === null || !["td", "th"].includes(ended?.name)) return;
+      const own = card.startsWith("</", card.lastIndexOf("<", parser.endIndex)) && CLOSING_TAG_END.test(card.slice(parser.endIndex));
+      row.closed = own ? row.closed + 1 : null;
+    },
+  });
+  parser.write(card);
+  const row = whole === null ? open.find(({ name }) => name === "tr") : null;
+  return { whole: whole === true, openRow: row ? { closed: row.closed } : null };
 };
 
 const readDealerListing = (html, pageUrl, listingUrl) => {
@@ -367,7 +397,8 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
   const costs = [];
   let incomplete = Boolean(paginationError);
   for (const card of cards) {
-    const { price, rrp, rrpInvalid } = cardPrice(card, { dealer: true });
+    const { whole, openRow } = cardExtent(card);
+    const { price, rrp, rrpInvalid, variants } = cardPrice(card, { dealer: true, openRow });
     const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
@@ -378,6 +409,8 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
       price: cost,
       rrp,
       listingUrl,
+      ...(guestCard ? {} : { variants }),
+      ...(whole ? {} : { truncated: true }),
       ...(rrpInvalid ? { rrpInvalid } : {}),
     });
   }

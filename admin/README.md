@@ -34,6 +34,9 @@ yarn build
 
 ## ⚙️ Deployment
 
+For customer accounts and guest orders, follow the [operator guide](CUSTOMER_ACCOUNT.md).
+It covers server settings, staged enrollment, staff permissions, packing and recovery.
+
 Strapi gives you many possible deployment options for your project including [Strapi Cloud](https://cloud.strapi.io). Browse the [deployment section of the documentation](https://docs.strapi.io/dev-docs/deployment) to find the best solution for your use case.
 
 ## 📚 Learn more
@@ -650,6 +653,504 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
 
+## Supplier purchase drafts
+
+The MCP tool `prepare_supplier_order` prepares a purchase draft for an order: what to take from our own
+stock, what to order from Storm and from Kalyanchik wholesale, at which price, with which margin, and the
+text to send to each dealer. It only reads. It orders nothing, sends nothing, writes nothing and does not
+know which purchases were already made by hand, so every call recalculates the same draft from the current
+data. The person places the orders.
+
+### Access
+
+The token needs unconditional `plugin::content-manager.explorer.read` on seven models, with every field the
+calculation reads:
+
+| Model | Fields |
+|---|---|
+| `api::order.order` | `orderStatus`, `statusChangedAt`, `refund`, `stockReserved`, `order`, `originalItems` |
+| `api::product.product` | `name`, `odId`, `compositeId`, `numberOf`, `restockHeldUntil`, `purchasePrice`, in every locale |
+| `api::supplier-own-stock.supplier-own-stock` | `product` |
+| `api::supplier-link.supplier-link` | `product`, `supplierOption`, `supplierItem` |
+| `api::supplier-item.supplier-item` | `externalId`, `url`, `name`, `brand`, `model`, `costPrice`, `inStock`, `options`, `state`, `ignoredBy`, `stateBeforeGone`, `lastSeenAt`, `lastPageAt`, `lastPageError`, `dealerEvidence`, `supplier` |
+| `api::supplier.supplier` | `name`, `adapter`, `priority`, `enabled`, `mode`, `intervalDays`, `lastFullRunAt`, `lastFullRunStatus`, `lastRunAt`, `lastRunStatus`, `dealerFullRunId` |
+| `api::supplier-watch-settings.supplier-watch-settings` | `keepCostBrands` |
+
+The code keeps this list in `PROCUREMENT_READ_FIELDS` (`src/supplier-procurement/access.js`), built from the
+fields the catalogue reader names. A role without read access to orders does not get the tool. A role that
+lacks any other part (a model, a field, a locale, or a rule with a condition such as "created by me") gets
+one fixed refusal before any order, product or supplier row is read. The refusal is the same for an existing
+order number and an invented one. Customer fields of an order (name, phone, address, promo code, TTN) are
+never selected.
+
+### Requests
+
+Exactly one of three selectors, and no other keys:
+
+```json
+{ "orderId": 1234 }
+{ "orderId": 1234, "packingUah": { "kalyanchik": 20, "storm": 15 } }
+{ "confirmedToday": true }
+{ "confirmedToday": true, "cursor": { "kind": "today", "day": "2026-12-29", "afterConfirmedAt": "2026-12-29T10:15:00.000000", "afterId": 1234 } }
+{ "confirmedUndated": true }
+```
+
+- `orderId` is the order number from the admin panel. Orders in «В обробці» normally carry a warning that
+  the items may change. If an item change is still open, the draft shows `composition-pending` in place
+  of the general warning. Check the items with the manager before buying, even if the buyer can no longer
+  accept the change. The warning stays out of dealer messages.
+  A cancelled, shipped or finished order and a full refund are skipped
+  with the reason. A partial refund, a registered shipment, an unknown status, unreadable lines or a pending
+  packing charge give `disposition: "review"`. The tool shows the items for a manual check when it can read
+  the full order. It omits plans, sums and dealer text.
+- `confirmedToday` lists the orders that are «Підтверджено» now and got that status today by Kyiv time, oldest
+  confirmation first, five per page. Each order is its own draft. `nextCursor` goes back unchanged as
+  `cursor`; after Kyiv midnight an old cursor is refused. The page always carries `undatedCount` and the
+  `manual-purchases-untracked` warning, also when it holds no draft.
+- `confirmedUndated` lists the numbers of confirmed orders without a reliable confirmation date, five per
+  page, with its own cursor. No draft is made for them.
+- `packingUah` gives the packing the shop pays per dispatch, per source (`own`, `storm`, `kalyanchik`), in
+  hryvnias with at most two decimals, for this calculation only. `0` is a real fee. Without it Kalyanchik
+  uses the `packingFee` setting of the order report as an estimate, and the Storm and own-stock fees are
+  unknown, which is not zero. It is refused together with `confirmedUndated`.
+
+### The answer
+
+`structuredContent` is `{ ok, calculatedAt, orders, undatedCount, undated, nextCursor, warnings }`. Every
+order has `orderId`, `status`, `statusChangedAt`, `disposition` (`draft`, `skip`, `review`), `reason`,
+`buyerPackingKop`, `manual`, `primary`, `alternative`, `comparison` and `warnings`. `content[0].text` says the
+same in Ukrainian and is built from the structured answer alone.
+
+- `primary` is the variant with the fewest dispatches. `alternative` is the cheapest split when it costs
+  less; `comparison` holds the difference in goods, in packing and after both. A split that is cheaper for
+  the goods but loses after packing leaves `alternative: null` and a `comparison` with
+  `split-loses-after-packing`, so both numbers stay visible.
+- A plan has `dispatches`, `totals`, `lists` (one per source, with `packing`, `rows` and `demand`) and
+  `dealerBlocks`. A row keeps the internal part: internal SKU, lines, revenue, cost, margin, the chosen
+  `offer` with its link, model, colour, colour SKU and check times, `backupOffer` (the other dealer's price
+  for the same line, in no sum), `referenceOffers` (report-only suppliers and dealer prices of own-stock
+  products, in no sum, each with its own link and SKU warnings), `rejected` cards with the reason, and
+  `warnings`.
+- `manual` lists the lines nothing is chosen for, with the reason and the cards a person can pick from. A
+  product on a restock hold says «Уточнити наявність» with the end of the hold.
+- `dealerBlocks[]` is `{ source, items, text }`, one block per dealer and none for own stock. An item has
+  exactly `name`, `model`, `color`, `sku`, `quantity`, `url`: the lines assigned to this dealer in this
+  variant. `text` has one line per item and is the only part meant for the dealer:
+
+  ```text
+  Шланг · модель H-20 · Синій · артикул 00817-B · 1 шт. · https://opt.kalyanchik.ua/…
+  ```
+
+  The block has no order number, price, margin, stock, internal SKU, warning, customer data or link of the
+  other dealer. `sku` is the colour SKU of the ordered colour and is filled only when the last dealer check
+  verified it; the Storm product code is `model`. A missing or disputed SKU leaves `sku: null` in the block
+  and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part. Names, codes,
+  SKUs and links are given whole, each on one line; nothing is shortened.
+
+### The buyer's packing charge
+
+For a personal at-cost reservation, `packing-pending` means the current basket has no agreed final total yet.
+The tool returns the items for review with `buyerPackingKop: null` while packing is unknown, estimated or
+awaiting the buyer's first approval. Even a zero fee in `packingUah` applies only to the shop's costs.
+
+Run the tool again once the total is final. Two parcels at 20 and 15 UAH give one charge of `3500` kopecks.
+Confirmed free packing gives `0`. If the shop proposes a higher charge for the same basket, the draft keeps
+the agreed amount until the buyer accepts the increase. An open item change also leaves the agreed items
+and charge in the draft. Accepting it can put the order back in review. The charge alone does not establish
+whether the buyer has paid.
+
+Purchase-price promo codes keep their single fixed charge. The draft separates packing from goods in both cases.
+
+- `revenueKop` and `marginKop` cover goods alone at the agreed prices after discounts. Lines at 50.10 and
+  120.11 UAH give `revenueKop: 17021`. The packing charge stays out of goods totals at every level.
+- `orders[].buyerPackingKop` is the agreed charge for the whole order in kopecks. It is `2000` for 20 UAH,
+  `0` when there is no charge and `null` for an order that is skipped or sent to review. For promo codes
+  the draft, receipt and report all use the first remaining at-cost line with a positive charge.
+  Lines with `packingKop` of `0` and `2000` give `2000`, and `2000` and `1500` give `2000`.
+  It stays while one such line is left and goes with the last of them.
+- A complete plan includes the agreed charge once in
+  `afterPackingKop = marginKop + buyerPackingKop − packingKop`, where `packingKop` is what the shop pays for
+  dispatches. For goods selling at 300 UAH and costing 1,400 UAH, a 20 UAH charge covers a single
+  20 UAH dispatch. Both margins are −1,100 UAH. Buying for 1,300 UAH and splitting into two dispatches
+  costing 35 UAH gives −1,015 UAH after packing. None of these figures establishes cash received.
+- A partial plan (`partial: true`, a line left in `manual`) excludes the whole-order charge from
+  `afterPackingKop`. The order still shows `buyerPackingKop`.
+- Every complete variant includes the same agreed charge. It leaves the dealers, split, `comparison`,
+  lists, dispatch count and `dealerBlocks` unchanged.
+- The text names it once per order («Плата покупця за пакування: 20 грн — одна на все замовлення, від
+  джерела закупівлі не залежить.»), repeats the amount in the sums of each full variant between «пакування»
+  and «після пакування», and under a partial variant says that it is not included.
+- An unknown packing fee or purchase price leaves `afterPackingKop: null`. For a complete plan,
+  `totals.details.afterPackingKop.knownKop` includes the agreed charge in the known part.
+- An unreadable charge or agreed price sends the order to review with `lines-invalid`. Other orders
+  on the page still get processed. The following values on remaining lines prevent a draft.
+  - Objects or lists (including `{}`, `[]`, `[10]` and `{"amount": 10}`) in `price`, in `discount`
+    on a regular line or in `packingKop` on an at-cost line. The draft ignores `discount` on at-cost lines.
+  - A negative line total or a total outside the safe integer range in kopecks.
+  - A positive charge outside the safe integer range or with fractional kopecks. Every positive charge
+    on an at-cost line is checked. The pair `2000` and `20.5` fails in either order, as does the string
+    `"2000"`.
+- Zero, negative numbers, `null` and nonnumeric text in `packingKop` contribute no charge. Objects and
+  lists still fail. For `price` and `discount`, missing values, `null` and nonnumeric text count as zero
+  and `true` as one, as in checkout and reporting. The amounts of a removed line
+  (`quantity: 0`) are not read, whatever they hold. Only lines sold at cost under a promo code contribute
+  to that code's packing charge.
+
+### Estimates and unknown amounts
+
+Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unknown`) and `reason`:
+
+- A Kalyanchik card with a colour choice has one dealer price for all colours: «оцінка за ціною картки»
+  (`card-price`). The margin and the difference that rest on it are estimates as well.
+- A reference offer (`referenceOffers`: a report-only supplier, a dealer price of an own-stock product) with
+  `priceScope: "card"` says so in the text as well: «130 грн за шт. — оцінка за ціною картки (спільна ціна
+  для всіх кольорів)». It stays in no sum, no choice and no dealer block. The site price of a kept-cost
+  brand, a previous price and an unknown one read as before.
+- A surcharge or a price per colour shown on that card takes the card price out of the sums with
+  `variant-price-required`, an amount that cannot be told apart with `price-unconfirmed`. A number alone
+  under the SKU column is a SKU and no amount.
+- A SKU cell that also shows a surcharge or an amount (`817 Доплата +20 грн`, or the amount in a block of its
+  own inside the cell) gives no SKU at all, by the owner's decision of 29 December 2026: no part of the cell
+  is taken for the code, the SKU of that colour asks for a check (`color-sku-review`) and the card price
+  leaves the sums as above. The line stays with its dealer, with the product, the model, the colour, the
+  quantity and the link; neither the warning nor the amount is copied to the dealer. The other colours of
+  the card keep their SKUs. A code with no currency, percent sign or word for a price or a surcharge beside
+  it (`817`, `00817-Z`, `+50`) is a SKU as written.
+- A price mark that is not rendered counts with the digits the SKU cell shows, by the owner's decision of
+  29 December 2026. Where a hidden currency, price word, recommended price label, percent sign or word for
+  a surcharge makes an amount with shown digits (`817,<span hidden>грн</span>170`,
+  `817. <span hidden>РРЦ:</span> 170`, `817<span hidden> грн</span>`, `817 +20<span hidden>%</span>`,
+  `817 <span hidden>доплата</span> 20`), the cell gives no SKU: the colour asks for a check
+  (`color-sku-review`), the card price leaves the sums, and the dealer line keeps the product, the model,
+  the colour, the quantity and the link. No amount is cut out of the cell to guess a code. The mark may be
+  split between hidden fragments that stand side by side, with nothing or only spaces between them, a
+  no-break space too (`817,<span hidden>гр</span><i hidden>н</i>170`,
+  `817,<span hidden>гр</span> <i hidden>н</i>170`); a line break inside a hidden fragment ends a word
+  there as it does where text shows. An amount that is hidden whole, figures and all, is no part of the one
+  code it touches: `817<span hidden>170 грн</span>` and `8<span hidden>170 грн<br>опт</span>17` are the
+  code `817` with `price-unconfirmed`, and hidden words that name no price (`817<span hidden>опис</span>`)
+  change nothing.
+- Where a part of an amount may have stayed in what the SKU cell shows, the cell gives no SKU and the colour
+  asks for a check, by the owner's decision of 29 December 2026. A number runs on across the edge of a hidden
+  fragment only where its decimal separator leaves it open there, so the hidden price in
+  `817 <span hidden>ціна 170,</span>50` takes the shown `50` and the whole cell is withheld, while
+  `817 <span hidden>ціна 170,50</span>` keeps the code `817`; `817 +<span hidden>₴20,</span>50` and
+  `817 +20,<span hidden>50 грн</span>` are one surcharge each (`variant-price-required`) with no SKU. Beside
+  any price mark the cell does not show, a SKU is kept only where the cell shows one code: no plus sign and
+  no second number after a space, a point or a comma. So `817,<span hidden>грн1</span>70`,
+  `817 +<span hidden>20 грн</span>`, `817 20<span hidden> доплата</span>` and
+  `817 20<span hidden>170 грн</span>` give no SKU, while `817<span hidden>170 грн</span>`,
+  `<span hidden>РРЦ 170</span>817` and `817<span hidden>доплата</span>` keep `817`, and `+50` or `817 20`
+  with no price mark in the cell are codes as written.
+- Inside a code, hidden figures of a price that run straight on into the figures shown after them leave the
+  code open, by the owner's decision of 30 December 2026: `8<span hidden>грн1</span>17`,
+  `8<span hidden>UAH1</span>17`, `8<span hidden>РРЦ: 1</span>17` and `8<span hidden>опт<br>ціна 170</span>17`
+  give no SKU (`color-sku-review`) with `price-unconfirmed`, and no code is guessed from what is left. A
+  hidden amount with an end of its own keeps the code: a currency, a line break or the end of a hidden block
+  after its figures (`8<span hidden>170 грн</span>17`, `8<span hidden>ціна 170<br>опт</span>17`,
+  `8<div hidden>опт<br>ціна 170</div>17`), and so does one that stands before or after the whole code
+  (`<span hidden>грн1</span>817`, `817<span hidden>грн1</span>`). Hidden figures beside no price mark
+  (`8<span hidden>1</span>17`) are no amount. A hidden number is read by all its figures, whatever parts
+  them: a fraction, a space between thousands and figures in the next hidden fragment run on the same way, so
+  `8<span hidden>ціна 170,5</span>0`, `8<span hidden>UAH 1 700</span>0` and
+  `8<span hidden>грн1</span><i hidden>7</i>0` give no SKU, while `8<span hidden>ціна 170,5<br></span>0` is
+  the code `80`. The end of a hidden line or block ends the number before it whatever hidden figures follow:
+  `8<div hidden>ціна 170</div><i hidden>7</i>0` and `8<span hidden>ціна 170<br></span><i hidden>7</i>0` are
+  the code `80` with `price-unconfirmed`, while `8<span hidden>ціна 170</span><i hidden>7</i>0`, one line,
+  gives no SKU. A line break inside the recommended price label leaves it that label, by the owner's decision
+  of 30 December 2026: `8<span hidden>Р<br>РЦ 170</span>0` gives no SKU, while
+  `8<span hidden>РРЦ 170<br></span>0` is the code `80`. A currency or a percent sign shown right after the
+  figures of a hidden amount is the end of that amount, as a plus shown before it is:
+  `<span hidden>ціна 170</span> грн`,
+  `AB <span hidden>ціна 20</span> UAH` and `817 <span hidden>ціна 20</span>%` give no SKU
+  (`color-sku-review`), and neither does the surcharge `817 <span hidden>ціна +20</span>%`
+  (`variant-price-required`). The same holds where the currency shows in part or around hidden letters:
+  `<span hidden>ціна 170</span> гр<i hidden>н</i>`, `<span hidden>ціна 170</span> UA<i hidden>H</i>` and
+  `<span hidden>ціна 170</span> гр<i hidden>x</i>н` give no SKU, and so do `<span hidden>ціна 170 гр</span>н`,
+  `<span hidden>ціна 170 г</span>рн` and `<span hidden>ціна 170 UA</span>H`, where only the last letters of
+  the currency show. A hidden amount that holds its own currency leaves the code beside it (`817 <span hidden>ціна 20 грн</span>` is `817`), `AB<span hidden>1</span>%`,
+  with no price mark, is the code `AB%`, and letters shown after hidden figures that only begin like a
+  currency are a word of the code: `817<span hidden>old1</span>UAHtest` is `817UAHtest` with the card price.
+  A word that runs on past the letters of a currency is no currency, whichever of its letters show:
+  `817<span hidden>ціна 170</span>UA<i hidden>H</i>test` is the code `817UAtest` and
+  `817<span hidden>ціна 170</span>UAHtest` the code `817UAHtest`, both with `price-unconfirmed`.
+- A price word is read by all the letters it is written with, whichever of them show. Where the SKU cell
+  shows some letters of a currency, a price word, the recommended price label or a word for a surcharge and
+  hides the rest (`817 гр<span hidden>н</span>`, `817 г<span hidden>р</span>н`, `<span hidden>U</span>AH 817`,
+  `ці<span hidden>на</span> 817`, `допл<span hidden>ата</span> 817`), the word makes an amount with the
+  digits shown: the cell gives no SKU and the card price leaves the sums, with `variant-price-required` for
+  the surcharge and `price-unconfirmed` for the rest. A `title` or an `alt` on such a tag leaves the word it
+  stands in as it is written, whatever the hint names: `817 гр<span hidden title="грн">н</span>` and
+  `817 гр<span hidden title="Blue">н</span>` are read as the cell is with no hint. A hint that names a part
+  of an amount is read beside that too, in place of the hidden letters it stands on, and neither reading
+  takes the other's amount away: `817 <span hidden title="ціна">г</span>рн`,
+  `817 <span hidden title="170 грн">г</span>рн`, `ці<p hidden title="грн">на</p> 170` and
+  `гр<span hidden title="грн">н:</span>170` give no SKU with `price-unconfirmed`, while
+  `гр<span hidden title="Blue">н:</span>170` is the code `гр170` with the card price. A hidden currency after
+  the digits is read the same under a hint that holds no figure: `817 <span hidden title="ціна">грн</span>` and
+  `817 <span hidden title="ціна">гр</span><i hidden>н</i>` give no SKU, as they do with no hint, while a hint
+  with the figures of an amount is that amount with the currency under it
+  (`817<span hidden title="170">гр</span><i hidden>н</i>` is `817`).
+- A `title` or an `alt` that names a part of an amount counts as text that is not rendered and stands where
+  its tag stands, by the owner's decision of 29 December 2026: with the digits the cell shows it gives no
+  price and no SKU (`817,<span hidden title="грн">x</span>170`, `817<span title="грн">170</span>`,
+  `817,<img alt="грн">170`), whatever plain text its own hidden tag holds. A hint that is a whole amount of
+  its own (`817<span title="грн 170"></span>`) leaves the code with `price-unconfirmed`. A hint that names
+  no part of an amount is nothing to the price: `817,<span hidden title="Blue">x</span>170` is the code
+  `817,170`, a hidden currency split beside it (`817,<span hidden>гр</span><i hidden title="Blue">н</i>170`)
+  is still that currency, and `<span hidden>170 <abbr title="Українська гривня">грн</abbr></span>817` is
+  the code `817` beside an amount hidden whole. A hint that names no part of an amount parts no word either:
+  `817<span hidden>UAH<b title="Blue">test</b></span>` is the code `817` with the card price, as
+  `817<span hidden>UAHtest</span>` is. Outside the SKU column a hint counts the same way where it stands: in
+  a note `за <span hidden title="грн">x</span>170` and `за <img alt="грн">170` are `price-unconfirmed` like
+  `за <span hidden>грн</span>170`, with the SKU of the row kept, while `title="Blue"` there leaves the card
+  price. The hints a row is matched to its colour by are read as before.
+- The SKU cell is read for an amount as it shows: a fragment that is not rendered joins nothing, so
+  `817 +20<span hidden>old</span> грн` is the surcharge `+20 грн` beside the code, for the price as for the
+  SKU, on a whole card and on a cut copy alike. Where conflicting styles leave it open whether a fragment
+  shows, the cell is read both ways and the SKU asks for a check. An amount the markup holds whole without
+  showing it still takes the card price out and leaves the one code the cell shows, as above. A fragment that is not
+  rendered and holds an amount of its own inside a shown one (`817 +20<span hidden>170 грн</span> грн`) is a
+  second amount: the price is `price-unconfirmed`, not a surcharge. A fragment that is not rendered and
+  names no part of an amount is passed over where it stands inside a number or between its sign and its
+  figures, right after the decimal separator too: `817 +20<span hidden>x</span>,50 грн`,
+  `817 +20,<span hidden>x</span>50 грн` and the same with a `template` are the one surcharge `+20,50 грн`
+  (`variant-price-required`), and the cell still gives no SKU. Hidden fragments that stand side by side,
+  with no more than spaces between them, are read together first: the letters of one price mark split
+  between them (`817,<span hidden>гр</span><i hidden>н</i>170`, `817, <span hidden>ці</span><i hidden>на:</i> 170`)
+  are that mark, none of them is passed over and the price is `price-unconfirmed`, while plain words split
+  the same way (`оп` and `ис:`) are still passed over. A `title` or an `alt` on such a
+  fragment changes this only when it names a part of an amount: `817 +<span hidden title="Blue">x</span>20 грн`
+  is still the one surcharge, while `title="170 грн"` there is a second amount (`price-unconfirmed`) and
+  `title="+"` is a second sign of the same surcharge, as a hidden `+` is.
+  Whether such a fragment names a part of an amount is read from its text line by line: a line break, a block
+  and a fragment of its own inside it end a word there as they do where the text shows, so
+  `8<span hidden>170 грн<br>опт</span>17` is the code `817` with `price-unconfirmed` and
+  `817 +20<span hidden>170 грн<br>опт</span>,50 грн` is a second amount, while lines of plain words
+  (`опис<br>опт`) are still passed over. The sign before a hidden fragment goes with the amount inside it
+  on each line it is read by: `817 +<span hidden>20,50<br>грн</span>` is one surcharge
+  (`variant-price-required`) with no SKU for the plus the cell shows. Where a number is shown right after
+  the fragment, the sign is that number's and an amount inside the fragment is another one:
+  `817 +<span hidden>грн 170</span>20 грн` is `price-unconfirmed`.
+- In a SKU cell the letters of a currency name are a currency only where no other letter runs on from them
+  on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
+  piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
+  currency sign (`₴`, `$`, `€`) needs no such edge. Outside the SKU cell the letters are read as before.
+  A tag outside the plain inline ones ends the letters of a code and joins the parts of an amount at once:
+  `817 +20 г<ins>рн</ins>` and `817 +20,<ins>50</ins> грн` are one surcharge, and in
+  `817 +20 грн <del>170 грн</del><ins>уточнюйте</ins>`, with the surcharge on either side, `170 грн` is an
+  amount of its own (`price-unconfirmed`) as it is with no surcharge beside it. Nothing inside a fragment
+  that is not rendered ends the letters of the code around it, whatever tags the fragment holds:
+  `AQ<span hidden><ins>+20 грн</ins></span>UAH2O-817` is the code `AQUAH2O-817` with the hidden surcharge
+  (`variant-price-required`), and an amount there leaves the price unconfirmed and the code as it is.
+- A number after the recommended price label is an amount, with a currency or without: `817 РРЦ: 170`,
+  `РРЦ 170` and the label with its letters spaced or split across tags give no SKU for that colour
+  (`color-sku-review`) and take the card price out with `price-unconfirmed`; a surcharge beside it is a
+  second amount and changes nothing. Spaces, inline tags and signs between the label and the number count
+  for nothing, however many they are; only a letter ends the search: `817 РРЦ: ≈ 170`, `817 РРЦ .... 170`
+  and `817 РРЦ: — (≈ 170)` are amounts, `817 РРЦ без 170` is a code. The same label in another column or
+  beside the options takes the card price out the same way. The label with no number (`817 РРЦ`) and Latin
+  look-alikes (`RRC-170`, `PPC 170`) are codes; a label that is not rendered together with its number
+  leaves the code and still takes the card price out, while a hidden label before a shown number gives no
+  SKU, as above.
+- A cell outside the SKU column, and the text beside the options, is read for an amount as it shows as well
+  as as written: `170<span hidden>x</span> грн` is the amount `170 грн`. A SKU that stands alone in its
+  column is still no amount, and a table read on its own is not read again as text beside the options.
+  One signed amount stays a surcharge (`variant-price-required`) across text that is not rendered and names
+  no part of an amount, by the owner's decision of 29 December 2026: `+20<span hidden>x</span> грн` is
+  `+20 грн`. A hidden fragment that names an amount (`+20<span hidden>170 грн</span> грн`) is another amount
+  and the price is `price-unconfirmed`. A price word or a currency written across pieces that are and are not
+  rendered in turn is read as the whole word it is written in: `за 170<span hidden> г</span>р<span hidden>н</span>`
+  and `ц<span hidden>і</span>н<span hidden>а</span> 170` are amounts (`price-unconfirmed`). An amount one
+  hidden fragment holds whole stays an amount of its own beside another hidden fragment
+  (`+20 грн <span hidden>170 грн</span><span hidden>x</span>` is `price-unconfirmed`), while one signed amount
+  split between hidden fragments (`<span hidden>+20,5</span><i hidden>0 грн</i>`, with spaces between them
+  too) stays one surcharge, and a currency split that way after a shown number
+  (`за 170 <span hidden>гр</span> <i hidden>н</i>`) is `price-unconfirmed`. A hidden
+  fragment is read line by line too: `+20 грн <span hidden>опт<br>ціна 170</span>` is `price-unconfirmed`,
+  and the sign before it goes with the amount inside on each line, so `+<span hidden>20,50<br>грн</span>`
+  is one surcharge. A price word with its number stays an amount of its own beside a surcharge where a tag
+  outside the plain inline ones, a hint that names a part of an amount or the edge between two hidden
+  fragments sets the word apart: `<del>акція</del><ins>ціна 170</ins>` is `price-unconfirmed` alone and with
+  `+20 грн` before or after it, and so are `вартість 170`, `РРЦ: 170`, `<img alt="ціна"> 170 +20 грн` and
+  `+20 грн <i hidden>old</i><span hidden>ціна 170</span>`, whatever other hint the fragment carries. One
+  surcharge that names its price word (`ціна +20 грн`), a currency or a price word split by such a tag
+  (`+20 г<ins>рн</ins>`) and a surcharge beside hidden letters that run on into the word inside one fragment
+  (`+20 грн <span hidden>oldціна 170</span>`) stay one surcharge. A signed amount that a hidden fragment
+  begins and the currency or the percent sign shown after it ends is one surcharge as well, with another
+  hidden fragment before it or with none: `<span hidden>ціна +20</span> грн`, `<span hidden>ціна +20</span>%`
+  and `<i hidden>old</i><span hidden title="Blue">ціна +20,50</span> грн` are `variant-price-required`,
+  while `та 170 грн` or `РРЦ 170` beside any of them is an amount of its own (`price-unconfirmed`), and so is
+  a hidden price with no sign after a surcharge (`+20 грн <span hidden>ціна 170</span> грн`). Where the
+  fragment leaves the signed number open at its decimal separator, the figures shown right after it end that
+  number and are no amount of their own: `<span hidden>ціна +20,</span>50 грн` and
+  `<i hidden>old</i><span hidden>ціна +20,</span>50 грн` are `variant-price-required`, with `та 170 грн`
+  beside them `price-unconfirmed`; the end of a hidden line or block before the figures leaves them an amount
+  of their own (`<div hidden>ціна +20,</div>50 грн` is `price-unconfirmed`).
+- Text under `visibility: hidden` does not show, except the part a descendant with `visibility: visible`
+  shows again; nothing under `display: none`, `hidden` or a `template` is shown again. This holds for names
+  and amounts alike: a hidden `Blue Metallic` of which only `Blue` shows again is the row of Blue and is
+  disputed like any name the cell holds without showing, and `РРЦ: ` followed by a hidden fragment whose
+  `170` shows again is the amount.
+- A colour is named by what its cell shows: `Blue<span hidden> Metallic</span>` is the row of Blue. When all
+  the text of the cell, shown or not, spells another colour the card knows (an option or the name another
+  row shows), both colours ask for a check (`color-sku-review`) and neither takes the SKU; when it spells no
+  known colour, Blue keeps its SKU. Where conflicting styles leave it open which name shows, both are
+  disputed. A row that shows nothing is no row, and a SKU beside a name that is not shown belongs to no
+  colour, so the table is not read. A name the row does not show disputes nothing when it only repeats
+  the colour of the row's own option ID; alone it gives no colour a code.
+- Only a line break and the edge of a block part the words of a colour name. A block is a tag from a fixed
+  list (`div`, `p`, `li`, headings, table parts and the like) or any tag whose own `display` names a block
+  mode (`block`, `flex`, `grid`, `list-item`, `table…`); every other tag is inline (`span`, `label`, `ins`,
+  `sup`, custom tags), and so is a block tag whose `display` names an inline mode (`inline…`, `contents`).
+  With the colours `Blue Metallic` and `BlueMetallic`, `Blue<br>Metallic`, `<div>Blue</div><div>Metallic</div>`
+  and `Blue<span style="display:block">Metallic</span>` are the first; `Blue<span>Metallic</span>`,
+  `Blue<label>Metallic</label>` and `Blue<div style="display:inline">Metallic</div>` the second. Styles that
+  give one tag both kinds of mode leave both spellings disputed. Only the tag's own `style` is read: no
+  stylesheet and no layout.
+- A price word, a surcharge word and a currency are read by the same words, in the SKU cell, in another
+  column and beside the options alike: `за 170 г<ins>рн</ins>`, `за 170 U<label>AH</label>` and
+  `ці<ins>на</ins> 170` are amounts (`price-unconfirmed`), and so is `817 за 170 г<ins>рн</ins>`, which gives
+  no SKU either; `+20 г<ins>рн</ins>` is one surcharge (`variant-price-required`). Letters a line break or a
+  block parts make no word: `за 170 г<br>рн` leaves the card price. A code is read more strictly: any tag but
+  a plain inline one (`b`, `i`, `span`, `a` and the like) may end it unless its `display` says otherwise, so
+  `817<sup>B</sup>`, `817<ins>-B</ins>` and `817<span style="display:block">818</span>` ask for a check while
+  `817<b>-B</b>` is `817-B`; the word rule joins no parts of a code. Where the words show no amount, the text
+  is read once more by the edges of a code, so `817 170 грн<ins>x</ins>` still takes the card price out.
+- A sign hidden by `visibility` keeps its room, so between two shown parts of a name it leaves open whether
+  the name is one word or two (`Blue<span style="visibility:hidden">x</span>Metallic`, or `Blue` and
+  `Metallic` shown again under a hidden parent). By the owner's decision of 29 December 2026 neither spelling
+  is trusted then: both colours ask for a check (`color-sku-review`) and neither takes the SKU. The SKU is
+  kept only when the option ID of the row belongs to exactly one listed option and that option has one of the
+  two spellings; that colour is then verified and the other is left alone. An ID of another colour, an ID no
+  option carries, an ID two names claim, another name in the row or an amount in the SKU cell keep the
+  check. So does a `title` or an `alt` in the row that names the other spelling
+  (`<span title="Blue Metallic">` around the name beside the ID of `BlueMetallic`): the ID proves nothing
+  against it. A hint that names the option of the ID changes nothing, and a hint with no ID picks no spelling.
+  The other rows of the card keep their SKUs, with their leading zeros. Nothing under `display: none`,
+  `hidden` or a `template` takes room (`Blue<span hidden>x</span>Metallic` is `BlueMetallic`), and a hidden
+  sign beside a space or at the edge of the name parts nothing more.
+- A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
+  (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
+  `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.
+- A price the last check did not confirm is unknown. The stored one is shown apart as
+  `referenceKind: "previous-price"` and enters no sum.
+- Packing has `origin`: `input`, `reportEstimate` or `unknown`.
+- A sum with an unknown part is `null`; `totals.details` names the known part and what is missing.
+- A row with one eligible offer is bought from it in every variant. When its price is unknown, that same
+  unknown amount is left out of the ranking and of the difference between the variants, as a packing fee
+  every variant pays is: the other rows are placed and compared as if the row had any known price, so a
+  confirmed saving of a split stays confirmed. The row still counts as a dispatch of its dealer and stays
+  in the dealer block, and every sum it enters (`purchaseKop`, `costKop`, the margins, `afterPackingKop`)
+  stays `null` with the row named in `totals.details`. This holds only while the row has one offer: a
+  price missing at one of two dealers can change with the dealer, so it leaves no saving
+  (`primary-price-incomplete`), and a known amount is never dropped, also when it is out of range.
+- A saving is stated only when it is positive and confirmed. An estimated difference is called an estimate,
+  a difference without a known packing fee is given for the goods alone, and an unknown one is not given.
+  The text titles the second variant «Дешевший поділ» only for a positive saving confirmed for goods and
+  packing together; in every other case it is «Варіант із поділом». The margin and cost of a row or a line
+  that rest on an estimated price carry the name of that estimate.
+- Two or more units of one article ask «Уточнити кількість»: a page shows availability, not the quantity.
+
+### A Kalyanchik card without a linked colour
+
+Only the dealer view of a Kalyanchik card shows whether it offers a colour choice: the guest page may show
+none. A link without `supplierOption` is therefore bought from only after a dealer read of that very card,
+made by a run that ended usable, found no choice. Until then the card is not chosen and not a backup, none
+of its prices enters a sum, and the draft shows it with its link and the reason `dealer-card-unchecked`:
+«картку ще жодного разу не перевірено після дилерського входу…». The line goes to `manual` when no other
+source is eligible; another dealer or own stock is used as usual and the card is listed in `rejected`. A
+link with an exact colour, a Storm card and own stock do not depend on this.
+
+What counts and what does not:
+
+- A failed dealer sign-in, a dealer listing that left the card out, a guest read of the page, a card that
+  has no stored check, and a read by a run that failed, was blocked, was interrupted or lost the supplier
+  are not a dealer view. A check stored for another supplier, adapter or card ID proves nothing either.
+- A dealer card whose own closing tag did not arrive (the response ended inside the card) is not a dealer
+  view, even when its price arrived whole: it proves no absence of a choice, checks no price and no colour
+  SKU, and takes no known choice back. The closing tag counts when it arrived up to its `>`, with nothing
+  but spaces before it: `</div ` at the end of the response closes nothing. A choice the card shows before
+  the cut still counts. Other cards of the same listing that arrived whole are read as usual; the stored
+  cost and the listing warnings follow the dealer listing as before.
+- When the same card arrived whole in one place and cut in another, the cut copy can only dispute the whole
+  one. A surcharge or a price per colour on it takes the card price out of the sums with
+  `variant-price-required`; an amount that cannot be told apart takes it out with `price-unconfirmed`.
+  Another SKU for a colour, or rows the resolver cannot tell apart, send that colour's SKU to a check
+  (`color-sku-review`) and leave the price. A cut copy that shows the same changes nothing, and it never
+  fills a SKU the whole card lacks.
+- Of the table of a cut card the rows that ended are read, and the row left open is read with them once a
+  cell of each column was closed by its own `</td>` up to the `>`, in either column order: a copy that ends
+  with `<td>Синий</td><td>818</td>` disputes a whole `817` before `</tr>` arrives. A cell cut inside its
+  text (`81`), inside its closing tag (`</td`, `</td `) or ended by another tag gives no row, and neither
+  does a SKU whose colour cell has not arrived. A number in the open row is a SKU, not an amount, when it
+  stands under the SKU column of a table without spanning cells; under a column without a name, in a
+  spanning cell or beyond the columns it is an unclear amount as before. A surcharge or an amount that
+  arrived in the SKU cell of the open row takes the card price out like one anywhere else on the copy;
+  it takes the SKU of the whole card out only once the row counts, so not without its colour.
+- A stored check whose run date cannot be read is refused (`identity-unconfirmed`) and carries no absence of
+  a choice over to later visits; a choice it knows is kept.
+- Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`
+  (`noChoiceBefore`) through later visits without a dealer view, so a failed sign-in does not send the card
+  back to a manual check: it stays eligible with an unknown price, the stored one shown apart.
+- A choice the dealer card showed stays required (`variant-required`) until a confirmed dealer read finds
+  none; a read by a run that did not end usable takes nothing back. A choice seen later ends the memory.
+
+### Before the first dealer crawl
+
+The draft trusts only what the supplier watch stored in a finished, usable run. Until the first full dealer
+run after this version is deployed, the cards have no dealer check: prices are unknown (the stored price is
+shown apart), Kalyanchik colour SKUs ask for a check, a Kalyanchik card without a linked colour waits for a
+manual check (`dealer-card-unchecked`), and Storm cards have no product code. After a full
+run, a card that run did not check is not offered (`not-seen-this-run`), and a card of a failed or unfinished
+run stays unknown until a later run checks it. Run the suppliers once after the deploy (see "Runs, modes and
+safety") before relying on a draft.
+
+A run has two clocks: `dealerEvidence.runAt` is the start of the supplier run, while `lastSeenAt` and
+`lastPageAt` of a card carry the start of the crawl inside that run. The crawl normally starts a moment
+later, yet a clock that steps back can date it earlier. Each visit therefore writes the stamp it leaves on
+its cards into the private `dealerEvidence` as `visitAt`, and the draft ties a check to its card when the
+card was seen at or after `runAt` or carries exactly that stamp:
+
+- a write of a run that failed, was blocked, was interrupted or has not ended keeps the card out
+  (`run-failed`, `run-unfinished`) wherever the crawl start falls, also after another section is checked;
+- a check of a targeted run that ended usable keeps its price, colour SKU and Storm code; its read times
+  count from the earlier of the two starts;
+- a check without `visitAt` (stored before this version) and a stamp the card does not carry are read by
+  `runAt` alone, as before;
+- a Storm card that did not change gets only its check rewritten and is stamped when the crawl ends, so a
+  retry cut in between replaces the check of the failed run while the card still carries that run's stamp.
+  The new check then carries the private mark `unconfirmedBefore` and the card stays out however often the
+  retry is cut, also after another section is checked, until a usable run checks the card itself. A retry
+  written over a confirmed check carries no mark: the card stays eligible on the stock that check confirmed,
+  with an unknown price and no code;
+- the same mark is set when the retry rewrites a check the draft refuses: a check of another card (the site
+  now shows the card under another number) or one without a readable run date. Nothing is carried from one
+  card to the other, and the card stays out until a usable run checks it under its new number. A card that
+  never had a check keeps its stored stock, as before;
+- a confirmed check that belongs to the supplier's current full run (`fullRunId` equals the supplier's
+  `dealerFullRunId`) and whose `visitAt` is the latest stamp of the card is the last word on that card: a run
+  of another section that starts a millisecond before, at or after that visit and fails, is blocked or has
+  not ended does not take the card out or its price away. A check without the ID, of another full run, not
+  confirmed, or of a card stamped again after the visit is read by the supplier's latest status as before;
+- a full run is still compared by its own start: cards stamped before it are `not-seen-this-run` until
+  the next usable run sees them.
+
+`visitAt` and `unconfirmedBefore` are in no API answer, no MCP answer and no draft.
+
+### How to verify
+
+- `node --test tests/supplier-procurement-packing.test.mjs` on local Postgres checks reservations, buyer
+  decisions, changes to the basket and stale drafts.
+- `node --test --test-name-pattern='procurement MCP' tests/supplier-procurement-mcp.test.mjs` on a local
+  Postgres checks the access refusals, the control example, the dealer blocks, pagination, the recheck of
+  changed orders and that no table changes. Tests boot Strapi with `NODE_ENV=test`, and
+  `config/env/test/server.js` turns off its update check there (`logger.updates.enabled: false`), so a fresh
+  checkout asks the npm registry nothing; no other environment reads that file.
+- After a deploy, call the tool with a known order number and compare the draft with the cards in the admin
+  panel. A second call returns the same draft. Call it with a token of a role that lacks one of the fields
+  above and expect the refusal for a real and for an invented number alike.
+
 ## Storefront pages after a catalog change
 
 Every catalog change is published under a revision and delivered to the storefront at `STOREFRONT_REVALIDATE_URL`. The storefront deletes the pages the change names: the changed products' pages and their listings, or every catalog page when the change cannot be limited. A deleted page is rendered again on its next request, so nobody is served a copy older than the change. The storefront deletes the same pages once more a few seconds later, and Strapi sends one settle pass after 90 seconds, for pages a render stored while the change was being published. Code lives in `src/storefront/`.
@@ -837,6 +1338,10 @@ Preserve the private `order_telegram_pins` table across restarts. It records the
 
 ### Commands in the order comments
 
+For [orders with an agreed price snapshot](#orders-with-an-agreed-price-snapshot), check the
+current revision and settlement before using these commands. Item edits can require buyer approval.
+The ledger rules below take precedence over the legacy payment marks in this table.
+
 Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Numbers can also be typed as the keycap emoji the post uses (`1️⃣0️⃣` or `🔟` is position 10) or in other Unicode digits. Text after the positions is a free note. A quantity of 0 or of three or more digits rejects the whole command, and so do more than 20 positions.
 
 | Comment | What it does | Stock |
@@ -849,8 +1354,11 @@ Only group administrators can run commands; anyone else gets a reply and nothing
 | `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
 | `💳` | Marks the order as paid in full and clears any refund. `💳 ні` clears both marks. | Unchanged. |
 | `💸`, `💸 200` | Records that all the money, or 200 UAH in total, went back to the client. A new amount replaces the earlier one. `💸 ні` clears the refund. | Unchanged. |
+| `↩️ 180` | Records that the shop paid 180 UAH in total for the delivery of a parcel the client did not collect. A new amount replaces the earlier one. `↩️ ні` clears it. | Unchanged. |
 
 Payment commands never change the status, the items or the tracking. Text after them is a free note, but `💳` followed by a number is refused because partial prepayments are not tracked, and `💸` accepts one amount in whole hryvnias (`200`, `200 грн`, `1 500 ₴`) and no other number in the note. A note with a negation (`не`, `ні`, `немає`) is refused as unclear, except a command that starts with `ні` and a bare `💳 не оплачено`, which works like `💳 ні`. A partial refund needs an order that is paid, completed or already refunded, and not cancelled, and cannot exceed the total; an amount equal to the total is a full refund. A full refund works in any status. Editing a comment never runs a payment command. The first line of the post shows `💳 оплачено`, `💸 гроші повернуто` or `💸 повернено 200 грн`. Cancelling a paid order gets a reminder to return the money. The marks live in `paid`, `refund` and `refundAmount` of the order, are read-only in the admin panel and are dropped from every create or update request.
+
+`↩️` records a delivery loss: what the shop paid in total for the delivery of a parcel the client did not collect. Only a group admin can record it. The amount is private to staff and leaves buyer payments, history, contents checks and proposals unchanged. It never changes the status, the items or the tracking, works in every status, and an edited comment never runs it. It takes one amount in whole hryvnias (`180`, `180 грн`, `1 500 ₴`). A note goes after the currency word and holds no other number: `↩️ 180 грн не забрав` works, `↩️ 180 не забрав` is refused with a reply that shows the format. An amount above 10 000 UAH is refused, which catches a waybill or a phone number typed by mistake. The amount is one total for the order, so a second parcel needs the sum of both. An older `↩️` that Telegram delivers after a newer one is ignored. `↩️` and the `💳` and `💸` marks do not change each other, and a later `↩️` does not stop a delayed `❌`. The first line of the post shows `↩️ доставка назад 180 грн` after the payment marks. A long header can shorten this to `↩️ 180 грн` and omit older payment details to keep the current action and proposal visible. The header can shorten or omit the author and omit the time. Cancelling an order that was `Відправлено` gets a reminder to write `↩️` with the amount, unless one is already recorded. The amount lives in `deliveryLoss` of the order, is read-only in the admin panel, is dropped from every create or update request and stays through later status changes. The order also keeps the message of the last `↩️` applied and the time it ran, in `deliveryLossMessageId` and `deliveryLossChangedAt`. The order form has no control and the order list has no column for either, the admin search does not look into them, the public REST and GraphQL API leave both out, and both are dropped from every create or update request. A read with admin rights (the Content Manager API, MCP) still returns them. The first decides which of two `↩️` commands is newer and keeps a `↩️` that arrives a second time from being applied again, the second brings the order into the nightly reconcile, so neither depends on the comment rows.
 
 Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 
@@ -911,7 +1419,7 @@ One sequential request per order covers at most 99 numbers, with a ten-second ti
 
 Carrier calls run outside the order lock. Each status transition checks the previous status and timestamp under the same order lock, invalidates pending confirmations and advances or clears the tracking stamp. An in-flight poll must still match its original claim, status stamp, order, recipient and complete shipment snapshot. Temporary errors retry on the next sweep. Status changes use the normal stock lifecycle, Telegram header refresh and sheet paid rule. The next live sweep repairs missed header updates, including completed orders.
 
-In `live` mode the report counts each collected parcel independently. Codes 9–11 with valid collection times and a matching or verified recipient establish receipt even if another slot is missing, another parcel has a problem or automatic transitions are paused. A missing response or a failed poll preserves the receipt. A blocking state, replacing or removing the number, dropping its slot or changing the recipient stops that parcel from contributing cash. Changes to receipts or parcel positions queue a report after commit. Completing the order still requires fresh evidence for all parcels in one poll.
+In `live` mode the report counts each collected parcel independently. Codes 9–11 with valid collection times and a matching or verified recipient establish receipt even if another slot is missing, another parcel has a problem or automatic transitions are paused. A missing response or a failed poll preserves the receipt. For orders without an agreed price snapshot, a blocking state, replacing or removing the number, dropping its slot or changing the recipient stops that parcel from contributing cash. [Orders with an agreed price snapshot](#orders-with-an-agreed-price-snapshot) keep recorded receipts. Changes to receipts or parcel positions queue a report after commit. Completing the order still requires fresh evidence for all parcels in one poll.
 
 After a transition rolls back, the worker repeats the same checks under the order lock before recording a warning and keeping proven receipts for the report. The active list shows `Не вдалося змінити статус` for that recipient and tracking state. The next successful reconciliation clears the warning. A changed recipient, status or parcel set invalidates it. The warning carries no carrier response or exception text.
 
@@ -940,8 +1448,13 @@ Clearing the secret disables notifications and makes the route return HTTP 503. 
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
 
-The storefront's Strapi token needs order lookup and the Order `claimNotification` permission
-for both claims and receipts. Keep `markNotified` for older senders that still register batches.
+The existing storefront `API_TOKEN` must be a **Custom** Strapi token. For V2 orders, both
+`GET /api/cron/notify-orders` and `POST /api/cron/repost-orders` require `api::order.order.find`
+and `api::order.order.claimNotification` for the GraphQL lookup. Full access tokens cannot
+retrieve these orders. Senders use `claimNotification` for claims and receipts at
+`POST /api/orders/:id/claim-notification`. Keep `api::order.order.markNotified` for older
+senders that still register batches at `POST /api/orders/:id/mark-notified`.
+Check [both delivery paths](CUSTOMER_ACCOUNT.md#open-in-stages) before enabling the portal.
 The scheduled `/api/cron/notify-orders` sweep runs at 06:00 UTC.
 Check its counts and storefront logs. A failed sweep returns HTTP 502. Check for missing credentials
 or a skipped sweep even if the request succeeded.
@@ -1036,7 +1549,7 @@ codes keep their percentage behavior. A positive use count is checked but never 
 
 The server verifies the quote again at checkout. Eligible products sell at the agreed unit
 price in kopiykas without a further discount. Items with no usable cost and items outside the
-selected categories keep their ordinary pricing and rounding. Pods remain excluded. The buyer
+selected categories keep their ordinary pricing and rounding. The buyer
 pays `ORDER_REPORT_PACKING_FEE` once if any active at-cost line ships from Kalyanchik. The rate
 defaults to 20 UAH and zero disables it. The order freezes the category scope and rate in
 `promoTerms`. Each stored line carries `promoPricing` with its status and applicable rate.
@@ -1053,13 +1566,148 @@ historical text-only format. A rollback must preserve stored pricing and snapsho
 compatible readers for orders already placed. Refund rules and whole-UAH partial refund input
 are unchanged.
 
+## Orders with an agreed price snapshot
+
+The order sidebar requires `admin::customer-account.payments` and permission to read
+`order`, `orderStatus`, `paid` and `refund` on this order. Keep the Strapi order portal
+enabled with a valid index configuration. Staff can still settle orders during an
+[account pause](CUSTOMER_ACCOUNT.md#pause-and-recover). Save other edits first.
+The sidebar records payments, refunds and expenses made outside Strapi. It never moves funds.
+
+- Enter a payment or refund as the **new amount** in UAH. The optional packing portion is
+  part of the refund. An excess payment after a price cut is returned first. The packing
+  expense field replaces the actual total paid by the shop, including zero.
+- Before dispatch, leave the packing portion blank when returning a partial cash-on-delivery
+  advance, even in several transfers. To credit goods or packing instead, enter the packing
+  portion explicitly. Enter **0** for goods alone.
+- Once staff have marked the order shipped or completed, or the carrier has accepted even
+  one parcel, a blank field credits goods first, then packing. A live report of transit
+  or delivery counts for this rule while a missing or masked phone awaits verification.
+  It does not confirm the recipient or payment. The rule still applies after a tracking
+  number changes or tracking stops. The 💸 reply shows how much was recorded
+  for goods, packing, an advance or an overpayment. Check the breakdown before recording
+  another payment.
+- A recent carrier scan can suggest movement while the carrier status remains
+  `linked` or `unknown`. For a partial transfer or cash-on-delivery payment, check
+  the two balances in the sidebar. With UAH 450 received on a UAH 1,402 order,
+  refunding UAH 450 for goods leaves UAH 952 to collect. Returning the advance
+  leaves UAH 1,402 to collect. Choose the reason and confirm the amount.
+  You can include packing in a goods refund.
+- In Telegram, send 💸 with the cumulative amount, or 💸 alone for the money still
+  held. If a choice is needed, the bot shows the two balances without posting a
+  refund. Copy one complete command (`💸 goods #…` or `💸 advance #…`) into the same
+  discussion from the same account. An order revision invalidates both commands.
+  To correct a mistake, 💸 ні reverses all refund records. Re-enter each actual
+  refund in the sidebar. The ledger keeps the original choice and the reversal.
+- Completing an order manually (✅) records its status only. Check the actual receipts
+  before marking the remaining amount with 💳. Use the sidebar for a partial payment.
+  The buyer sees that payment is being checked until reconciliation. A verified carrier
+  receipt counts automatically only for an explicit cash-on-delivery order. Transfers
+  and orders with no payment method still require staff verification.
+- To correct the number on the same parcel, use `📦 replace 2/3 <number>`. Using `remove`
+  and adding a new number can leave the original shipment pending reconciliation.
+  Specify the positions when moving a parcel. The service matches known numbers before
+  using the slot. If the old and new numbers are both active, it tracks two parcels.
+  When moving an item, list it on the new parcel. Adding the former number back
+  without a list preserves only the items still assigned to it. For example, if you
+  move item 2 out of a parcel containing items 2 and 3, receiving that parcel counts
+  only item 3. List item 2 on the original parcel again if you move it back.
+  Correct a mistaken list before delivery. Adding items to a recorded receipt leaves
+  any payment difference for staff to verify.
+- For cash on delivery, each parcel counts once, after allowing for advances and goods
+  already received. If all labels list positions, only those goods count. Otherwise,
+  delivery of all active parcels can cover the full order unless a missing shipment
+  casts doubt on what arrived. If a parcel moved or returned without a list, check
+  its contents even if another parcel now lists all its previously assigned items.
+  This also applies after a recipient correction, outage or unknown status. Earlier
+  tracking history cannot confirm delivery to the current recipient.
+- You can discard an unused empty label. If you remove one of several labels with
+  assigned goods, record where those goods went, even before the first scan. Only items
+  still in the agreed order count. Check missing goods, reshipments and payment
+  differences against the receipts, even on completed orders. Do not request payment
+  for undelivered goods.
+- The staff commands have cumulative semantics. 💳 confirms the unpaid part of an agreed
+  sale, 💸 with a whole-UAH amount marks the cumulative refund, and 💸 alone returns the
+  remaining money held. Repeating a mark leaves the ledger unchanged. A goods or packing
+  refund never authorizes another collection. A confirmed price increase can create a
+  new balance. Cancellation sets the target to zero. After reopening, record only money
+  actually received again, excluding any earlier goods and packing refunds.
+- To correct a mistaken entry, reverse the recorded refunds first, then payments if needed,
+  and enter the right amounts. Reversals remain in the audit trail. After a lost response
+  or a conflicting edit, reload and check the latest totals before entering another amount.
+- Estimated or unknown prices block payment and manual dispatch. See
+  [packing and buyer decisions](CUSTOMER_ACCOUNT.md#pack-and-settle-an-order).
+  A retry returns the original checkout receipt even after an amendment. Purchase
+  analytics are best effort. After the first final amount, the original buyer can
+  trigger a deduplicated event. A later price change leaves that amount and opaque
+  transaction ID intact. Refunds have separate internal event IDs. Keep customer,
+  staff and procurement data out of events. Reconcile against orders and payments.
+- On cancellation before agreement, G and AG stay blank. Z retains any recorded
+  packing expense and AB shows its effect on margin. Both stay blank when the cost is unknown.
+  If the buyer had agreed to a price, G and AG keep that agreement even when a
+  later packing proposal was still open. Cancellation creates no receipt of funds.
+  After removal of the last personal at-cost item, [check for a missing shop expense](CUSTOMER_ACCOUNT.md#reconcile-the-report).
+
+### Approving a report layout for agreed prices
+
+Leave `ORDER_REPORT_PRICING_LAYOUT` unset until the owner has reviewed a separate copy.
+The sync refuses to write a priced order without approval. It never installs a new tab,
+header or formula for that order. Existing orders without snapshots keep the rules below.
+
+1. Check the entire destination columns for unrelated data. Keep the three tabs and
+   base headers in `src/order-report/layout.js`. Reserve income Y for delivery loss
+   (`Втрати на доставці, грн`) in every layout. Compare the other headers with
+   `src/order-report/pricing-uk.js`. On an old test copy with packing charges in Y,
+   first preserve those amounts in a free AG (`Компенсація пакування, грн`) by order.
+   Reconcile Y against actual delivery losses before changing its heading. Never
+   relabel existing amounts as losses. Leave Z through AF in place and check the
+   current titles in W, AB, AE and AF. Legacy rows can share the new W heading.
+2. Income G already includes the buyer's packing charge in AG. Z holds the actual
+   shop packing expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
+   returned goods and packing amounts, AE gross receipts and AF the amounts returned
+   for price reductions, cancellations and advances before dispatch. X includes all returns.
+   I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
+   priority over U. W shows the margin on the last confirmed contents of received
+   parcels once a payment is recorded. Those contents survive label removal and
+   disabling tracking. A return deducts the refund once and keeps the cost already
+   incurred. W remains available on active orders and after completion while payment
+   still needs verification. Use AE minus X for cash retained. For example, with
+   all goods delivered and only UAH 450 of UAH 1,402 received by transfer, I shows
+   partial payment. W can show UAH 310 of margin while AE stays at UAH 450. Verify
+   the remaining UAH 952 against the bank before confirming payment.
+3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
+   share in J. Check position formulas I, K and L against O and the manual share. Check
+   income Q against AB when AA contains a sale revision. Keep unknown margins blank.
+   Both AB and W include packing expense and returns. Keep Y out of both margins.
+   Verify the [cash formula](#cash-formula-in-income-n1) and both kinds of row on
+   the copy before asking the owner to approve the headers and formulas.
+4. Read the three header ranges in order (income A1:AG1, positions A1:P1, changes A1:K1)
+   with `client.batchGet`, first with default rendering, then with `{ render: "FORMULA" }`.
+   Review both results and use `layoutFingerprint(headers, raw)` from the layout module
+   for the approved environment value. Use the fingerprint of the exact destination
+   reviewed by the owner. The previous A1:AF1 approval cannot authorize writes.
+   Every priced sync checks the grid size, headings and both reads before writing.
+   A mismatch stops the write. Inspect the destination and restore the approved
+   layout or repeat the review before retrying reconciliation.
+   The in-memory fixture in `tests/support/priced-sheet.mjs` is for tests only.
+
 ## Order report in Google Sheets
 
-Every order is mirrored into the shop's report spreadsheet. Strapi writes only its own cells; everything else in the spreadsheet belongs to people and formulas. Code lives in `src/order-report/`.
+The report covers all orders. Orders with a price snapshot require an approved
+layout. While the buyer's first final total is pending, sync defers the sale.
+A delivery loss during that wait needs only the date in A, order number in B,
+document ID in P and loss in Y on the approved layout. Clearing the loss clears Y.
+Agreement or cancellation fills in the same row. Without a loss command, a pending
+sale makes no sheet requests.
+
+Strapi writes only its own report cells. People and formulas control the rest.
+The rules below describe orders without a price snapshot. For priced orders apply the
+[approved layout and settlement rules](#approving-a-report-layout-for-agreed-prices),
+including the separate treatment of margins and receipts. Code lives in `src/order-report/`.
 
 What is written where:
 
-- `Доходи`, one row per order: A order date (a date serial), B order number (the numeric `id`), D client, E items as `Name ×Q; Name ×Q`, F units, G total, H status, I paid (see below), P `documentId`, S cancel reason (`клієнт відмовився`, `немає у постачальника` or empty), T the paid value Strapi last wrote, U the Kalyanchik packing fee, V the fee Strapi last wrote, W cash for collected parcels (`Каса за отримані посилки, грн`) and X a partial refund (`Повернено клієнту, грн`). E, F and G show the current items and total after Telegram commands, the same numbers as the order post.
+- `Доходи`, one row per order: A order date (a date serial), B order number (the numeric `id`), D client, E items as `Name ×Q; Name ×Q`, F units, G total, H status, I paid (see below), P `documentId`, S cancel reason (`клієнт відмовився`, `немає у постачальника` or empty), T the paid value Strapi last wrote, U the Kalyanchik packing fee, V the fee Strapi last wrote, W cash for collected parcels (`Каса за отримані посилки, грн`), X a partial refund (`Повернено клієнту, грн`) and Y the delivery loss (`Втрати на доставці, грн`). E, F and G show the current items and total after Telegram commands, the same numbers as the order post.
 - `Позиції`, one row per position of the order: A order date, B order number, C product name, D product id (`odId`), E category in Ukrainian, F quantity, G price, H discount %, M row key `<documentId>:<position>`. Positions follow the original items when the order has `originalItems`, so their numbers never shift.
 - `Зміни складу`, one row per item change made in Telegram: A date and time, B order number, C position, D product, E product id, F action (`прибрано` / `повернено`), G reason, H quantity, I author, J stock on the site before `🚫` set it to 0, K the `order-change` id. Rows are only appended.
 
@@ -1087,18 +1735,37 @@ position. This uses the frozen line rate independently of the current supplier a
 
 The paid rule sets I to `Так` for `Виконано` and `Ні` for `Скасовано` in every mode. In `live` mode an active order (`В обробці`, `Підтверджено` or `Відправлено`) gets `Частково` if at least one collected position still has a positive quantity. Otherwise the default is `Перевірити`. Strapi writes it only when I is empty or still holds the value in T, and then updates T too. A value a person typed (for example `Так` for a prepayment, `Повернення` or `Тест`) is left alone until the person sets I back to the value in T. Rows of the old import have an empty T, so a filled I there is never touched.
 
-Payment commands in Telegram come first, in every mode. A full refund (`💸`) sets I to `Повернення`, even for a cancelled order. `💳` or a partial refund sets it to `Так` until the order is cancelled. Such a mark replaces a value typed by a person once, when T does not hold it yet; what a person types afterwards stays. W is empty while a mark is in force. X holds the amount of a partial refund and is empty after a full refund or a cancellation.
+Payment commands in Telegram come first, in every mode. A full refund (`💸`) sets I to `Повернення`, even for a cancelled order. `💳` or a partial refund sets it to `Так` until the order is cancelled. Such a mark replaces a value typed by a person once, when T does not hold it yet; what a person types afterwards stays. W is empty while a mark is in force. X holds the amount of a partial refund and is empty after a full refund or a cancellation. Y holds the amount recorded with `↩️` in every status, `Скасовано` included, and is empty when none is recorded.
 
 In `live` mode Strapi calculates W independently of manual edits to I. For each collected position it multiplies the current quantity by the discounted unit price rounded down (the exact agreed price for at-cost items), then multiplies by the numeric share in `Позиції` J divided by 100. A blank J uses the share written in the same sync. A missing or nonnumeric share contributes zero. Strapi rounds the total after packing to two decimal places. It clears W when no collected positions remain or the order closes. In `off` and `dry-run`, an active row with `Частково` in T keeps I, T and W unchanged.
 
-The owner maintains the cash formula in `Доходи` N1. It must include a `Частково` branch that uses numeric W or zero, and subtract a numeric X from Q or W. For both `Так` and `Частково`, a value in `Отримано фактично` (J) takes precedence and is final, without subtracting X. Strapi never edits N1.
+### Cash formula in income N1
+
+The owner maintains N1 in `Доходи`. Strapi never edits it. For each row with an
+order number in B, select the amount before delivery loss, then subtract numeric
+Y once. A blank Y counts as zero. Keep this subtraction outside every branch,
+including the manual override. A negative result is valid.
+
+| Payment status in I | Amount before subtracting Y |
+| --- | --- |
+| `Так` or `Частково` with a numeric J, including zero | J. Enter the override before delivery loss and after any returns. |
+| `Так` without an override | Q. For a priced row Q uses AB. For a legacy row subtract numeric X from Q. |
+| `Частково` without an override | Numeric W or zero. Subtract numeric X only on a legacy row. |
+| Any other value, including `Ні`, `Повернення` and blank | Zero. |
+
+A sale revision in AA identifies a priced row. X and U have already been accounted
+for in its margins. For example, with Y = 180, a priced partial row with W = 310
+gives N = 130. A manual J = 121 gives N = −59. A cancelled row with I = `Ні`
+gives N = −180. Clearing the loss restores each value before the subtraction.
+
+### Report operations
 
 Removed positions: a position removed with `➖` or `🚫` keeps its row in `Позиції` with quantity 0, a partly removed one shows what is left, and `➕` brings the quantity back. The removal itself is a row in `Зміни складу`.
 
 When it runs:
 
-- After every committed change of an order: creation, an admin edit, a status command or an item command in Telegram. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
-- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days. In `live` tracking mode it also checks every active order with a tracking row, even after the last waybill is removed. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown and after three failed orders in a row (usually wrong sheet headers), and logs one line with the counts at the end. Only the process that serves HTTP runs it.
+- After creation, an admin edit or a committed Telegram change to status, items, payment, refund or delivery loss. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
+- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days, and every order whose delivery loss was recorded or cleared in those days: `↩️` leaves the order's update time as it is and keeps its own change time. The window is never shorter than two days, so two runs in a row overlap: a change saved while one run was reading the orders, whose own write to the sheet failed, is still inside the window of the next run. In `live` tracking mode it also checks every active order with a tracking row, even after the last waybill is removed. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. The job stops on shutdown or after three failures without a successful sync. Incorrect headers on orders without a price snapshot count toward that limit. For example, three such orders that fail on Y1 stop the run. The job reports a rejected pricing layout (`REPORT_LAYOUT`) as a failure in the summary. That rejection and a deferred sale both leave the stop counter unchanged. The job logs a summary at the end. Only the process that serves HTTP runs it.
 - By hand: a restart after the reconcile hour runs it once. Or open `npm run strapi -- console` on the server and run `await require("./src/order-report/reconcile").reconcileOrders(strapi)`; it prints `{ total, synced, unchanged, failed, stopped }`.
 
 Environment variables (the feature is off until the first three are set):
@@ -1108,7 +1775,8 @@ Environment variables (the feature is off until the first three are set):
 - `ORDER_REPORT_PRIVATE_KEY`: the service account's private key (`private_key` from its JSON key file).
 - `ORDER_REPORT_TIMEOUT_MS`: optional Google API timeout in milliseconds, 1000–120000, 10000 by default.
 - `ORDER_REPORT_RECONCILE_HOUR`: optional hour (0–23, Kyiv time) from which the nightly reconcile runs, 4 by default.
-- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 1–365, 7 by default.
+- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 2–365, 7 by default.
+- `ORDER_REPORT_PRICING_LAYOUT` holds the [approved fingerprint](#approving-a-report-layout-for-agreed-prices) for priced orders only.
 - `ORDER_REPORT_PACKING_FEE`: optional Kalyanchik packing fee per order in UAH, 0–10000, 20 by default; 0 turns the fee off.
 
 A numeric value outside its range falls back to the default.
@@ -1119,7 +1787,7 @@ Setup:
 2. Share the spreadsheet with the service account's e-mail (`client_email` in the JSON file) as an editor.
 3. Put `ORDER_REPORT_SHEET_ID`, `ORDER_REPORT_CLIENT_EMAIL` and `ORDER_REPORT_PRIVATE_KEY` into the environment. For the key, paste the `private_key` value from the JSON file without the surrounding quotes, keeping its `\n` sequences; Strapi turns them into line breaks. A key pasted with its quotes, with real line breaks or with Windows line endings (`\r\n`) works too. Changing an environment variable on the host restarts the service.
 
-The first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Пакування Кальянчика, грн` in `Доходи` U, `Пакування від Strapi` in `Доходи` V, `Каса за отримані посилки, грн` in `Доходи` W, `Повернено клієнту, грн` in `Доходи` X, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. Rows of the old import are adopted, not duplicated:
+For an order without a price snapshot, the first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Пакування Кальянчика, грн` in `Доходи` U, `Пакування від Strapi` in `Доходи` V, `Каса за отримані посилки, грн` in `Доходи` W, `Повернено клієнту, грн` in `Доходи` X, `Втрати на доставці, грн` in `Доходи` Y, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. A sheet that ends before one of these columns gets the column appended. If one of these header cells in `Доходи` or `Позиції` already holds another text, the check fails, the log names the cell, and the sync stops. Verify the column contents before restoring its expected heading. The priced W heading is also accepted. The check runs on the first sync after a start and again after a sync that failed while it was reading or writing the sheet, so a header changed later is noticed only then. Rows of the old import are adopted, not duplicated:
 
 - A `Доходи` row is found by `documentId` in P; a row with an empty P is adopted when its order number in B and its date in A match the order, and the sync fills P.
 - Rows in `Позиції` have no key: the first sync of an order adopts them by the order number and the product (product id, or the name when the id is empty) and writes the key. A filled `Наш %` stays as it is; an empty one is filled when the product has a purchase price. Positions without a matching row are appended. Rows of the order that match no position are left as they are and named in a warning in the log, for a person to remove.
@@ -1127,7 +1795,7 @@ The first sync checks the headers of `Доходи` and `Позиції` and add
 
 Known limits:
 
-- Do not delete or move columns P, M, T, S, U, V, W or X, and do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
+- Keep columns P, M, T, S, U, V, W, X and Y in place. On a priced layout also preserve income Z through AG and positions N through P. Do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
 - A person who sorts or inserts rows in the second between the sync's read and its write can make one update land in the wrong row.
 - A position removed completely keeps the product id of the original line.
 - Outside the reconcile window, only active orders with a tracking row get another nightly check, and only in `live` tracking mode.

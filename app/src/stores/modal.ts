@@ -3,25 +3,20 @@ import { ModalTypes } from "@/componets/molecules/Modals";
 import { getCookie } from "cookies-next";
 import { makeObservable, observable, action } from "mobx";
 
+import { subscribeCheckoutChange } from "@/lib/accountChanges";
+import type { OrderConfirmation } from "@/lib/customerDelivery";
 import { cookiesKeys, modalNames } from "@/utils/variables";
 
-type ModalState = {
-  [key in ModalType]?: boolean;
-};
-
-type ModalData = {
-  [key in ModalType]?: any;
-};
-
-type ModalsProps = {
-  [key in ModalType]?: ModalTypes;
-};
+type ModalState = Partial<Record<ModalType, boolean>>;
+type ModalData = Partial<Record<ModalType, any>>;
+type ModalsProps = Partial<Record<ModalType, ModalTypes>>;
 
 export class Modal {
   types: ModalState | null = null;
   data: ModalData | null = null;
   props: ModalsProps | null = null;
   isShowSpinner: boolean = false;
+  private stopCompletion?: () => void;
 
   constructor() {
     makeObservable(this, {
@@ -48,7 +43,14 @@ export class Modal {
     }
   };
 
+  private clearCompletion() {
+    this.stopCompletion?.();
+    this.stopCompletion = undefined;
+    if (this.data) delete this.data[modalNames.ModalCompletionOrder];
+  }
+
   closeModal = (name: ModalType) => {
+    if (name === modalNames.ModalCompletionOrder) this.clearCompletion();
     if (this.types) {
       const copyTypes = { ...this.types };
       delete copyTypes[name];
@@ -67,7 +69,34 @@ export class Modal {
     }
   };
 
-  openModal = (name: ModalType) => {
+  openModal = (name: ModalType, completion?: OrderConfirmation) => {
+    if (name === modalNames.ModalCompletionOrder) {
+      this.clearCompletion();
+      if (completion) {
+        let local = false;
+        let guest = !completion.details?.owner;
+        this.data = {
+          ...this.data,
+          [name]: {
+            ...completion,
+            signingIn: () => {
+              local = true;
+            }
+          }
+        };
+        this.stopCompletion = subscribeCheckoutChange(
+          action((change) => {
+            if (guest && change === "guestLogout") return;
+            if (guest && local && change === "login") {
+              guest = false;
+              local = false;
+              return;
+            }
+            this.clearCompletion();
+          })
+        );
+      }
+    }
     this.types = { [name]: true, ...this.types };
   };
 

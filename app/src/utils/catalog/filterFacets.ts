@@ -55,11 +55,9 @@ const valueAt = (source: unknown, path: string): unknown =>
 
 // List filters spread the URL over the preset one top-level field at a time,
 // so a toggle on a preset field would replace the preset instead of narrowing it.
-export const filterToggles = ({ category, defaultFilter }: FilterScope) =>
+export const filterToggles = ({ defaultFilter }: FilterScope) =>
   TOGGLES.filter(
-    ({ key, field }) =>
-      !(key === "onSale" && category === "pod") &&
-      valueAt(defaultFilter, field.split(".")[0]) === undefined
+    ({ field }) => valueAt(defaultFilter, field.split(".")[0]) === undefined
   );
 
 const isCheckboxGroup = (group: FilterGroup) =>

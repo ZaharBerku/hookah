@@ -4,6 +4,7 @@
  * order controller
  */
 
+const { portalHandlers } = require('../../../order-portal/storefront-routes');
 const { createCoreController } = require('@strapi/strapi').factories;
 const { quotePromocode } = require('../utils/order-pricing');
 const {
@@ -101,6 +102,7 @@ const orConflict = async (ctx, work) => {
 };
 
 module.exports = createCoreController('api::order.order', ({ strapi }) => ({
+  ...portalHandlers(strapi),
   async promoQuote(ctx) {
     ctx.set('Cache-Control', 'no-store');
     return quotePromocode(strapi, ctx.request.body);

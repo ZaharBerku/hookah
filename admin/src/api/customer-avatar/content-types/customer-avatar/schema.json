@@ -1,0 +1,19 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_avatars",
+  "info": {
+    "singularName": "customer-avatar",
+    "pluralName": "customer-avatars",
+    "displayName": "Customer Avatar"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "customerId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "version": { "type": "string", "required": true, "private": true },
+    "image": { "type": "text", "required": true, "private": true }
+  }
+}

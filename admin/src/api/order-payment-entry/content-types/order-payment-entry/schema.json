@@ -1,0 +1,22 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_payment_entries",
+  "info": { "singularName": "order-payment-entry", "pluralName": "order-payment-entries", "displayName": "Order payment entry" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [{ "name": "order_payment_entries_order_revision_idx", "columns": ["order_document_id", "revision"] }],
+  "attributes": {
+    "operationKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "eventId": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "orderDocumentId": {"type": "string", "required": true, "private": true},
+    "revision": {"type": "integer", "required": true, "private": true},
+    "contentRevision": {"type": "integer", "required": true, "private": true},
+    "kind": {"type": "string", "required": true, "private": true},
+    "amountKop": {"type": "biginteger", "required": true, "private": true},
+    "actor": {"type": "string", "required": true, "private": true},
+    "details": {"type": "json", "required": true, "private": true}
+  }
+}

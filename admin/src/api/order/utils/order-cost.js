@@ -5,12 +5,8 @@ const { readOrderReportConfig } = require("../../../order-report/settings");
 const { kalyanchikDocuments } = require("../../../order-report/suppliers");
 const { lineAmountsKop, packingKopOf } = require("./order-amounts");
 
-const NO_PROMO_CATEGORIES = new Set(["pod"]);
-
 const costTerms = (strapi, promo) => ({
-  categoryIds: [...new Set(promo.categories
-    .filter(({ name }) => !NO_PROMO_CATEGORIES.has(name))
-    .map(({ documentId }) => documentId))].sort(),
+  categoryIds: [...new Set(promo.categories.map(({ documentId }) => documentId))].sort(),
   packingKop: readOrderReportConfig(strapi).packingFee * 100,
 });
 
@@ -27,11 +23,11 @@ const purchaseKop = (product, rows, regular) => {
   return consistent ? kop : null;
 };
 
-const costOrderItems = async (strapi, db, items, rows, regular, terms) => {
+const costOrderItems = async (strapi, db, items, rows, regular, terms, supplied) => {
   const candidates = [];
   const order = items.map(({ product }, index) => {
     const line = regular[index];
-    const eligible = !NO_PROMO_CATEGORIES.has(line.category) && terms.categoryIds.includes(product.category?.documentId);
+    const eligible = terms.categoryIds.includes(product.category?.documentId);
     const kop = eligible ? purchaseKop(product, rows, line) : null;
     if (kop === null) {
       return { ...line, promoPricing: { status: eligible ? "fallback" : "regular", packingKop: 0 } };
@@ -40,7 +36,7 @@ const costOrderItems = async (strapi, db, items, rows, regular, terms) => {
     return { ...line, price: kop / 100, discount: 0, promoPricing: { status: "cost", packingKop: 0 } };
   });
   if (terms.packingKop > 0 && candidates.length) {
-    const shipped = await kalyanchikDocuments(strapi, db, candidates);
+    const shipped = supplied ?? await kalyanchikDocuments(strapi, db, candidates);
     for (const [index, line] of order.entries()) {
       if (line.promoPricing.status === "cost" && shipped.has(items[index].product.documentId)) {
         line.promoPricing.packingKop = terms.packingKop;
@@ -69,4 +65,4 @@ const costQuote = (promo, terms, items, regular, order) => {
   return { ...quote, quoteId };
 };
 
-module.exports = { NO_PROMO_CATEGORIES, costTerms, costOrderItems, costQuote };
+module.exports = { costTerms, costOrderItems, costQuote };

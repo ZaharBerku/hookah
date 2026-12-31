@@ -48,6 +48,7 @@ export type ModalType =
   | "ModalFilter";
 
 type ModalComponentProps = {
+  account?: boolean;
   name: ModalType;
   data: any;
   closeModal: (name: ModalType) => void;
@@ -59,6 +60,7 @@ export default includeModal;
 
 const ModalComponent: FC<ModalComponentProps> = ({
   name,
+  account,
   data,
   closeModal,
   isOpen,
@@ -67,6 +69,7 @@ const ModalComponent: FC<ModalComponentProps> = ({
   const ModalSelected = includeModal[name];
   return (
     <ModalSelected
+      {...(name === "ModalProductAddToCart" && { account })}
       data={data}
       onClose={() => closeModal(name)}
       open={isOpen}
@@ -75,7 +78,7 @@ const ModalComponent: FC<ModalComponentProps> = ({
   );
 };
 
-const Modals = observer(() => {
+const Modals = observer(({ account }: { account?: boolean }) => {
   const { modal } = useStores();
   const [isClient, setState] = useState(false);
 
@@ -102,6 +105,7 @@ const Modals = observer(() => {
           return (
             <ModalComponent
               key={name}
+              account={account}
               name={name}
               isOpen={isOpen}
               data={modal.data?.[name]}

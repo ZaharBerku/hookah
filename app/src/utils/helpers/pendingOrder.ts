@@ -1,3 +1,4 @@
+import type { PricingConsent } from "@/lib/customerQuote";
 import type { PromoItem } from "@/lib/promoQuote";
 
 import { createIdempotencyKey } from "./createIdempotencyKey";
@@ -21,6 +22,7 @@ export type OrderIdentity = {
 export type PendingOrder = {
   key: string;
   identity?: OrderIdentity;
+  consent?: PricingConsent;
   startedAt?: number;
   replayOnly?: boolean;
   refused?: boolean;
@@ -44,15 +46,18 @@ const pendingOrder = ({
   startedAt,
   replayOnly,
   refused
-}: PendingOrder): PendingOrder => ({
-  key,
-  identity: orderIdentity(identity),
-  ...(typeof startedAt === "number" &&
-    Number.isSafeInteger(startedAt) &&
-    startedAt >= 0 && { startedAt }),
-  ...(replayOnly === true && { replayOnly }),
-  ...(refused === true && { refused })
-});
+}: PendingOrder): PendingOrder =>
+  key.startsWith("v2.")
+    ? { key }
+    : {
+        key,
+        identity: orderIdentity(identity),
+        ...(typeof startedAt === "number" &&
+          Number.isSafeInteger(startedAt) &&
+          startedAt >= 0 && { startedAt }),
+        ...(replayOnly === true && { replayOnly }),
+        ...(refused === true && { refused })
+      };
 
 export const readPendingOrder = (): PendingOrder | null =>
   withStorage<PendingOrder | null>(() => {
@@ -92,14 +97,17 @@ export const prepareOrderAttempt = async ({
 }: {
   current: string | PendingOrder | null;
   checkStock: () => Promise<boolean>;
-  createKey?: () => string;
+  createKey?: () => string | Promise<string | null>;
 }): Promise<string | null> => {
   const saved =
     typeof current === "string"
       ? { key: current }
       : current ?? readPendingOrder();
   if (!unresolvedOrder(saved) && !(await checkStock())) return null;
-  const key = saved?.key ?? createKey();
-  if (readPendingOrderKey() !== key) savePendingOrderKey(key);
+  const key = saved?.key ?? (await createKey());
+  if (!key) return null;
+  const stored = readPendingOrderKey();
+  if (stored && stored !== key) return null;
+  if (!stored) savePendingOrderKey(key);
   return key;
 };

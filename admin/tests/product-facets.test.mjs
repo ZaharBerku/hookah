@@ -101,14 +101,14 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
       data: { name: product.name + " RU", slug: product.slug + "-ru", ...routeData(route) },
     });
 
-  const graphql = async (query, variables, key = token.accessKey) => {
-    const response = await fetch(url + "/graphql", {
+  const postGraphql = (query, variables, key = token.accessKey) => {
+    return fetch(url + "/graphql", {
       method: "POST",
       headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
       body: JSON.stringify({ query, variables }),
     });
-    return response.json();
   };
+  const graphql = async (query, variables, key) => (await postGraphql(query, variables, key)).json();
   const FACETS = `query($locale: I18NLocaleCode!, $filters: ProductFiltersInput!, $groups: [ProductFacetGroupInput!]!) {
     productFacets(locale: $locale, filters: $filters, groups: $groups) { total groups { field counts { value count } } }
   }`;
@@ -345,7 +345,7 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.match((await rejected([{ field: "brand.slug.in", values: [{ a: 1 }] }])).message, /Invalid facet value/);
   });
 
-  test("rejects tokenless and admin callers", async () => {
+  test("rejects tokenless and admin callers", async (t) => {
     const variables = { locale: "uk", filters: accessoryA, groups };
     assert.equal((await graphql(FACETS, variables, "")).errors?.[0].extensions.code, "UNAUTHORIZED");
     const viaAdmin = await admin("POST", "/graphql", { query: FACETS, variables });
@@ -360,9 +360,27 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
     assert.equal((await graphql(FACETS, variables, jwt)).errors?.[0].extensions.code, "UNAUTHORIZED");
-    // Past the gate the resolver still refuses a user on its own.
     getRegistry(strapi).accept(jwt);
-    assert.match(JSON.stringify(await graphql(FACETS, variables, jwt)), /Forbidden/);
+    const response = await postGraphql(FACETS, variables, jwt);
+    assert.equal(response.status, 401);
+    const { data, error } = await response.json();
+    assert.equal(data, null);
+    assert.equal(error.status, 401);
+    assert.equal(error.name, "UnauthorizedError");
+
+    await t.test("the facet resolver forbids a registered user with product read access", async () => {
+      const ctx = {
+        request: { header: { authorization: "Bearer " + jwt } },
+        state: { route: { info: { type: "content-api" } } },
+      };
+      await strapi.auth.authenticate(ctx, () => {});
+      assert.equal(ctx.state.auth.strategy.name, "users-permissions");
+      assert.equal(ctx.state.auth.credentials.id, user.id);
+      assert.equal(ctx.state.auth.ability.can("api::product.product.find"), true);
+      const plugin = strapi.plugin("graphql");
+      const { resolvers } = plugin.service("extension").generate({ typeRegistry: plugin.service("type-registry").new() });
+      assert.throws(() => resolvers.Query.productFacets(null, variables, ctx), { name: "ForbiddenError" });
+    });
   });
 
   test("concurrent requests share one cap on running counts", async () => {

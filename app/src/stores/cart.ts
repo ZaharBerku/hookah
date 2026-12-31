@@ -10,6 +10,7 @@ import {
 
 import type { PromoItem } from "@/lib/promoQuote";
 import { queryPublicGraphql } from "@/lib/publicGraphql";
+import { withReadDeadline } from "@/lib/withTimeout";
 import {
   calculeteAmountWithDiscount,
   cartLineDiscount,
@@ -21,6 +22,7 @@ import {
 import type { LocalizationType } from "@/utils/types";
 import { localStorageKeys, modalNames } from "@/utils/variables";
 
+import { CartPricing } from "./cartPricing";
 import { CartPromo } from "./cartPromo";
 import type { RootStore } from "./index";
 
@@ -31,10 +33,12 @@ export class Cart {
   refreshing = false;
   refreshFailed = false;
   readonly promo: CartPromo;
+  readonly personal: CartPricing;
   private locale: LocalizationType | null = null;
   store: RootStore;
   private startedRefetch = 0;
   private appliedRefetch = 0;
+  private persisted?: string;
   private lastRefresh: {
     at: number;
     ids: string;
@@ -44,6 +48,7 @@ export class Cart {
   constructor(store: RootStore) {
     this.store = store;
     this.promo = new CartPromo(this);
+    this.personal = new CartPricing(this);
     makeObservable(this, {
       selectedProducts: observable,
       cart: observable,
@@ -70,31 +75,22 @@ export class Cart {
       clearCart: action
     });
 
-    this.init();
-
-    autorun(() => {
-      this.valuesCalculete();
-    });
+    this.selectedProducts = this.readSelection() ?? {};
+    autorun(this.setToLocalStorage);
   }
 
-  init = () => {
+  private readSelection() {
+    if (typeof window === "undefined") return;
     try {
-      if (typeof window !== "undefined") {
-        const value = localStorage?.getItem(localStorageKeys.cart);
-        if (value) {
-          this.selectedProducts = JSON.parse(value);
-        }
-      }
-    } catch (error: any) {
-      throw Error(error);
+      const value = localStorage?.getItem(localStorageKeys.cart);
+      if (!value || value === this.persisted) return;
+      const products = JSON.parse(value);
+      if (products && typeof products === "object" && !Array.isArray(products))
+        return products;
+    } catch {
+      return;
     }
-  };
-
-  valuesCalculete = () => {
-    this.calculeteSumProductsWithDiscount();
-    this.calculeteTotalProductQuantity();
-    this.setToLocalStorage();
-  };
+  }
 
   refetchProductsInTheCart = async (
     options: { quiet?: boolean; locale?: LocalizationType } = {}
@@ -111,13 +107,19 @@ export class Cart {
         language: LocalizationType,
         compositeIds: string[]
       ) => {
-        const data = await queryPublicGraphql({
-          query: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
-          variables: {
-            locale: getLocale({ locale: language }),
-            compositeIds
-          }
-        });
+        const data = await withReadDeadline(
+          (signal) =>
+            queryPublicGraphql({
+              query: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+              variables: {
+                locale: getLocale({ locale: language }),
+                compositeIds
+              },
+              signal
+            }),
+          25_000,
+          "Cart refresh timed out"
+        );
         return data.products.data;
       };
       const selected = Object.keys(this.selectedProducts);
@@ -182,15 +184,22 @@ export class Cart {
     this.lastRefresh.ids === this.selectedIdsKey() &&
     this.coversSelection();
 
-  clearCart = ({ keepPromo = false } = {}) => {
-    if (!keepPromo) this.promo.edit("");
+  clearCart = ({ keepPromo = false, afterOrder = false } = {}) => {
+    const replacement = afterOrder && this.readSelection();
+    this.personal.reset();
+    if (!keepPromo && (!replacement || !Object.keys(replacement).length))
+      this.promo.edit("");
     this.appliedRefetch = ++this.startedRefetch;
     this.loading = this.refreshing = false;
     this.lastRefresh = null;
-    this.selectedProducts = {};
+    this.selectedProducts = replacement || {};
     this.cart = [];
     this.refreshFailed = false;
-    this.valuesCalculete();
+    if (replacement && this.orderItems.length) {
+      void this.refetchProductsInTheCart();
+      return false;
+    }
+    return true;
   };
 
   getProductByCompositeIdFromLocalStorage = (compositeId: string) => {
@@ -199,11 +208,13 @@ export class Cart {
   };
 
   setToLocalStorage = () => {
-    if (typeof window !== "undefined") {
-      localStorage?.setItem(
-        localStorageKeys.cart,
-        JSON.stringify(this.selectedProducts)
-      );
+    if (typeof window === "undefined") return;
+    try {
+      const value = JSON.stringify(this.selectedProducts);
+      localStorage?.setItem(localStorageKeys.cart, value);
+      this.persisted = value;
+    } catch {
+      // The in-memory cart remains usable when storage is blocked.
     }
   };
 
@@ -232,12 +243,14 @@ export class Cart {
     return JSON.stringify([
       this.locale,
       this.orderItems,
-      this.cart.map(({ attributes: a }: any) => [
+      Array.from(this.cart, ({ attributes: a }: any) => [
         a.compositeId,
+        a.odId,
+        a.name,
         a.price,
         a.discount,
         a.category?.data?.attributes?.name
-      ])
+      ]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     ]);
   }
 
@@ -246,6 +259,13 @@ export class Cart {
   }
 
   calculeteSumProductsWithDiscount = () => {
+    const personal = this.personal.quote;
+    if (personal) {
+      return {
+        amount: (personal.goodsKop + personal.savingsKop) / 100,
+        amountWithDiscount: (personal.totalKop ?? personal.goodsKop) / 100
+      };
+    }
     const quote = this.promo.cost;
     if (quote) {
       return {

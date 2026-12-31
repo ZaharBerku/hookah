@@ -1,6 +1,6 @@
 "use strict";
 
-const { STATUS, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
+const { STATUS, AUTO_CONFIRMED, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
 const { withTransaction } = require("../database/transaction");
 const { checkPostPricing, countPostedParts } = require("./post-reads");
 const { PostConflictError, newId, registerInTransaction, takeMessage } = require("./post-registration");
@@ -29,9 +29,12 @@ const withOrder = (strapi, orderId, work) => {
   return withTransaction(strapi, async (trx, onCommit) => {
     const row = await t.orders(trx).where("id", orderId).forUpdate().first(Object.values(t.order));
     if (!row) return null;
+    const reserved = row[stockReserved] == null ? null : Boolean(row[stockReserved]);
+    const automatic = reserved && row[postedAt] == null &&
+      Object.entries(AUTO_CONFIRMED).every(([field, value]) => row[t.order[field]] === value);
     const order = {
-      status: row[orderStatus],
-      reserved: row[stockReserved] == null ? null : Boolean(row[stockReserved]),
+      open: row[orderStatus] === STATUS.processing || automatic,
+      reserved,
       notifiedAt: row[notifiedAt],
       claimedAt: row[notifyClaimedAt],
       postedAt: row[postedAt],
@@ -217,7 +220,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
       await decide(context, delivery, resolve, now);
     }
     const wanted = repost ? !posted : !notified;
-    const open = order.status === STATUS.processing;
+    const { open } = order;
     const reserved = repost ? order.reserved !== false : order.reserved === true;
     const started = isStarted(delivery);
     const recovered = wanted && !started ? await recoverPosted(context, orderId, now) : 0;

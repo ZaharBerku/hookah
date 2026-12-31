@@ -64,6 +64,7 @@ export type ArticleCard = {
   category: ArticleCategory;
   publishedOn: string;
   updatedAt: string;
+  guide: string | null;
 };
 
 export type Article = ArticleCard & {

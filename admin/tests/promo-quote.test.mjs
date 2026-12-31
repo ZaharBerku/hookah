@@ -101,6 +101,21 @@ test("an ordinary percentage code returns just the legacy public attributes and 
   assert.equal(data.order[0].promoPricing, undefined);
 });
 
+test("a pod counts toward the minimum of a code for another category", async () => {
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ categories: [coal.documentId], minAmount: 1000 });
+  const eligible = await f.createProduct({ name: "Eligible", price: 400 });
+  const pod = await f.createProduct({ name: "Device", category: "pod", price: 600 });
+  const items = [line(eligible), line(pod)];
+  const quoted = await quote(promo, items);
+  assert.equal(quoted.mode, "percent");
+  assert.equal(quoted.promocode.minAmount, 1000);
+  const order = await f.createOrder(items, { promocode: promo.name });
+  const stored = await f.storedItems(order);
+  assert.equal(stored.find((item) => item.compositeId === eligible.compositeId).discount, 20);
+  assert.equal(stored.find((item) => item.compositeId === pod.compositeId).discount, 0);
+});
+
 test("the Content Manager switch only affects pricing after publication", async () => {
   const admin = await adminClient(strapi, app.url);
   const product = await f.createProduct({ name: "Switch", price: 150, purchasePrice: 75.25 });

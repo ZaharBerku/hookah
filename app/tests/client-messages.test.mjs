@@ -13,9 +13,12 @@ import ts from "typescript";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { CLIENT_MESSAGE_PATHS, pickClientMessages } = load(
-  resolve(src, "lib/clientMessages.ts")
-);
+const {
+  ACCOUNT_MESSAGE_PATHS,
+  ORDER_MESSAGE_PATHS,
+  CLIENT_MESSAGE_PATHS,
+  pickClientMessages
+} = load(resolve(src, "lib/clientMessages.ts"));
 const readMessages = (locale) =>
   JSON.parse(
     readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")
@@ -25,6 +28,14 @@ const messages = Object.fromEntries(LOCALES.map((l) => [l, readMessages(l)]));
 const picked = Object.fromEntries(
   LOCALES.map((l) => [l, pickClientMessages(messages[l])])
 );
+const messagesFor = (locale, where = "") =>
+  /^componets\/(organisms|pages)\/Account/.test(where)
+    ? pickClientMessages(messages[locale], ACCOUNT_MESSAGE_PATHS)
+    : /^componets\/(organisms\/Order(History|Dialog)|pages\/OrdersPage)/.test(
+          where
+        )
+      ? pickClientMessages(messages[locale], ORDER_MESSAGE_PATHS)
+      : picked[locale];
 
 const lookup = (tree, path) =>
   path
@@ -343,11 +354,11 @@ test("the scan flags translations it cannot follow", () => {
 
 for (const locale of LOCALES) {
   test(`every namespace from useTranslations is sent whole to the client (${locale})`, () => {
-    const namespaces = new Set([
-      ...usages.filter((u) => u.namespace).map((u) => u.namespace),
-      ...allowedNamespaces
-    ]);
-    for (const namespace of namespaces) {
+    const readers = [
+      ...usages.filter((u) => u.namespace),
+      ...allowedNamespaces.map((namespace) => ({ namespace }))
+    ];
+    for (const { namespace, where } of readers) {
       const full = lookup(messages[locale], namespace);
       assert.notEqual(
         full,
@@ -355,7 +366,7 @@ for (const locale of LOCALES) {
         `${namespace} missing in ${locale}.json`
       );
       assert.deepEqual(
-        lookup(picked[locale], namespace),
+        lookup(messagesFor(locale, where), namespace),
         full,
         `${namespace} is not in the client messages`
       );
@@ -368,7 +379,7 @@ for (const locale of LOCALES) {
       for (const key of keys) {
         const path = namespace ? `${namespace}.${key}` : key;
         assert.notEqual(
-          lookup(picked[locale], path),
+          lookup(messagesFor(locale, where), path),
           undefined,
           `${where}:${line}: ${path} is not in the client messages`
         );
@@ -384,7 +395,7 @@ test("every client message path is still used", () => {
     ),
     ...allowedNamespaces
   ];
-  for (const path of CLIENT_MESSAGE_PATHS) {
+  for (const path of [...CLIENT_MESSAGE_PATHS, ...ACCOUNT_MESSAGE_PATHS]) {
     assert.ok(
       used.some((u) => u === path || u.startsWith(`${path}.`)),
       `${path} is not used by any useTranslations call`
@@ -406,6 +417,9 @@ test("client messages leave the server-only texts out", () => {
       "Bong",
       "Pod",
       "Metadata",
+      "Account",
+      "AccountAuth",
+      "Orders",
       "AgeGate"
     ]) {
       assert.equal(picked[locale][namespace], undefined, namespace);

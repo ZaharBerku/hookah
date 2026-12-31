@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseTracking } = require("../order-tracking/commands");
-const { PAYMENT_EMOJI, REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { LOSS_EMOJI, PAYMENT_EMOJI, REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-limits");
 
 const REMOVE_CLIENT = "➖";
@@ -121,6 +121,13 @@ function parseProductLinks(rest) {
   return lines;
 }
 
+const wholeAmount = (text) => {
+  const match = REFUND_AMOUNT.exec(text);
+  if (!match || /\p{N}/u.test(text.slice(match[0].length))) return null;
+  const amount = Number(match[1].replace(/\D/g, ""));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+};
+
 function parsePayment(emoji, rest) {
   const payment = (action, amount = null) => ({ type: "payment", action, amount });
   const text = normalizeDigits(rest);
@@ -131,24 +138,33 @@ function parsePayment(emoji, rest) {
     if (unclear || LEADING_NUMBER.test(text) || (undo && hasNumber)) return payment("invalid-paid");
     return payment(undo ? "unpaid" : "paid");
   }
-  if (unclear) return payment("invalid-refund");
+  const choice = /^\s*(goods|advance)\s+#([a-f0-9]{16})\s*$/.exec(text);
+  if (choice) return { ...payment("refund"), refundKind: choice[1], token: choice[2] };
+  if (unclear || /#|\b(?:advance|goods)\b/i.test(text)) return payment("invalid-refund");
   if (!hasNumber) return payment(undo ? "unrefund" : "refund");
-  const match = REFUND_AMOUNT.exec(text);
-  if (!match || /\p{N}/u.test(text.slice(match[0].length))) return payment("invalid-refund");
-  const amount = Number(match[1].replace(/\D/g, ""));
-  return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
+  const amount = wholeAmount(text);
+  return amount === null ? payment("invalid-refund") : payment("refund", amount);
+}
+
+function parseLoss(rest) {
+  const loss = (action, amount = null) => ({ type: "payment", action, amount });
+  const text = normalizeDigits(rest);
+  if (UNDO.test(text)) return loss(/\p{N}/u.test(text) ? "invalid-loss" : "unloss");
+  const amount = wholeAmount(text);
+  return amount === null ? loss("invalid-loss") : loss("loss", amount);
 }
 
 function parseComment(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trimStart();
   const emoji = [
-    REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
+    REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, LOSS_EMOJI, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
   ].find((candidate) => trimmed.startsWith(candidate));
   if (!emoji) return null;
   const rest = trimmed.slice(emoji.length).replace(VARIATION_SELECTOR, "");
 
   if (Object.values(PAYMENT_EMOJI).includes(emoji)) return parsePayment(emoji, rest);
+  if (emoji === LOSS_EMOJI) return parseLoss(rest);
 
   if (emoji in STATUS_BY_EMOJI) {
     const status = STATUS_BY_EMOJI[emoji];

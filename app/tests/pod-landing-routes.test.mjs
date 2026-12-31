@@ -260,7 +260,7 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`only first-page city listings have a pod ItemList in ${locale}`, async (t) => {
+  test(`pod landings use product offers on every page in ${locale}`, async (t) => {
     withBase(t);
     const listed = (category) => {
       const { id, attributes } = card(2364);
@@ -269,6 +269,7 @@ for (const locale of LOCALES) {
           id,
           attributes: {
             ...attributes,
+            discount: 10,
             compositeId: "2364-pod-sistema-vaporesso-eco-nano-2-night-dark",
             category: { data: { attributes: { name: category } } },
             type: { data: { attributes: { slugType: "pod-systemy" } } },
@@ -305,31 +306,34 @@ for (const locale of LOCALES) {
       assert.ok(lists.length <= 1);
       return lists[0];
     };
-    assert.equal(await itemList("pod", "do-500-hrn", "pod"), undefined);
-    assert.equal(await itemList("cartridge", "0-6-om", "pod"), undefined);
+    for (const [section, slug] of [
+      ["pod", "do-500-hrn"],
+      ["cartridge", "0-6-om"]
+    ]) {
+      const list = await itemList(section, slug, "pod");
+      assert.equal(list.itemListElement[0].item.offers.price, 630);
+    }
     assert.equal(
       (await itemList("hookah", "kalyany-do-1500-hrn", "hookah"))?.["@type"],
       "ItemList"
     );
     for (const params of [
+      {},
       { page: "2" },
       { page: "2", sort: "cheap" },
       { page: "2", "brand.slug.in": "vaporesso" }
     ]) {
-      assert.equal(await itemList("pod", "rivne", "pod", params), undefined);
+      const list = await itemList("pod", "rivne", "pod", params);
+      assert.equal(list.numberOfItems, 1);
+      const [entry] = list.itemListElement;
+      assert.equal(entry.position, params.page ? 49 : 1);
+      assert.equal(entry.item["@type"], "Product");
+      assert.equal(entry.item.offers.price, 630);
+      assert.equal(
+        entry.item.url,
+        `${BASE}/${locale}/pod/pod-systemy/vaporesso/2364-pod-sistema-vaporesso-eco-nano-2-night-dark`
+      );
     }
-    assert.deepEqual(await itemList("pod", "rivne", "pod"), {
-      "@context": "https://schema.org",
-      "@type": "ItemList",
-      numberOfItems: 1,
-      itemListElement: [
-        {
-          "@type": "ListItem",
-          position: 1,
-          url: `${BASE}/${locale}/pod/pod-systemy/vaporesso/2364-pod-sistema-vaporesso-eco-nano-2-night-dark`
-        }
-      ]
-    });
   });
 
   test(`pod city pages are indexable with texts and products in ${locale}`, async (t) => {

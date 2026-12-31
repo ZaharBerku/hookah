@@ -1251,6 +1251,7 @@ test("a proven partial change gets one threaded notice before a complete questio
   for (const fields of [
     { CityRecipient: "Луцьк", WarehouseRecipientNumber: "", WarehouseRecipient: "" },
     { CityRecipient: "" }, { CityRecipient: "Бульвар Шевченка, 19" },
+    { CityRecipient: "Садовий тупик" }, { CityRecipient: "мкр-н Тестовий" },
   ]) {
     const count = warnings().length;
     const index = buttons().length;
@@ -1262,7 +1263,7 @@ test("a proven partial change gets one threaded notice before a complete questio
     const notice = warnings()[count];
     assert.equal(notice.reply_parameters.message_id, flow.commentId);
     assert.match(notice.text, /дані доставки.*не збігаються/iu);
-    assert.doesNotMatch(notice.text, /Шевченка|Галицька|до замовлення|Це ТТН/);
+    assert.doesNotMatch(notice.text, /Шевченка|Галицька|Садовий|Тестовий|до замовлення|Це ТТН/);
     assert.equal(notice.reply_markup, undefined);
     assert.equal(buttons().length, index);
     const saved = await current(flow);

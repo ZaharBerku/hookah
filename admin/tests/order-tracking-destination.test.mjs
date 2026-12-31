@@ -1783,6 +1783,7 @@ test("street markers anywhere in either city field stay out of stored decisions 
     "Київ проспект Миру, 14", "Київ пр-т Миру, 14", "Київ алея Соборна, 22", "Киев площадь Мира, 22",
     "б-р Тестовий", "майдан Перемоги", "проїзд Тестовий", "тупик Тестовий", "мікрорайон Центральний",
     "Київ б-р Тестовий", "Київ майдан Перемоги", "Тестовий проїзд", "Центральний мікрорайон", "мкр Тестовий",
+    "Садовий тупик", "мкр-н Тестовий", "Тестовий мкр-н",
     "Central Street, 5", "Central Boulevard, 5", "Central Square, 5", "Central Avenue, 5", "Central Alley, 5",
   ]) {
     for (const [recipient, CityRecipient] of [[order, address], [{ ...order, address }, "Луцьк"]]) {
@@ -1796,7 +1797,9 @@ test("street markers anywhere in either city field stay out of stored decisions 
       assert.doesNotMatch(JSON.stringify(held), /Соборн|Шевченка|Ринок|Перемоги|Садовий|Мир[уа]|Тестовий|Центральний|Central/iu);
     }
   }
-  for (const city of ["Біла Церква", "Майдан", "Старий Майдан", "Майдан-Вербецький"]) {
+  for (const city of [
+    "Біла Церква", "Майдан", "Старий Майдан", "Майдан-Вербецький", "Новий Майдан", "Садове", "Кам’янець-Подільський",
+  ]) {
     assert.equal(poll(initial, { CityRecipient: city }).review?.summary?.carrier.city, city);
     assert.equal(poll(initial, {}, { ...order, address: "с. " + city }).review?.summary?.order.city, city);
   }

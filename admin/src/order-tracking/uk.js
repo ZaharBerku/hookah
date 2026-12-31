@@ -11,8 +11,8 @@ const addressWords = [
   /^(?:бульв(?:ар)?|площа|площадь|алея|аллея|набережна|набережная|шосе|шоссе|узвіз|спуск)$/iu,
   /^(?:street|avenue|boulevard|square|alley|lane|road|embankment|prospect)$/iu,
 ];
-const abbreviatedStreet = /(?:^|\s)(?:пр-т|б-р|мкр)(?:\s|$)/iu;
-const compoundStreet = /(?:^|\s)(?:майдан|проїзд|тупик|мікрорайон)\s|\s(?:проїзд|мікрорайон)$/iu;
+const abbreviatedStreet = /(?:^|\s)(?:пр-т|б-р|мкр(?:-н)?)(?:\s|$)/iu;
+const compoundStreet = /(?:^|\s)(?:майдан|проїзд|тупик|мікрорайон)\s|\s(?:проїзд|тупик|мікрорайон)$/iu;
 const isCityLabel = (place) => cityLabel.test(place) && !abbreviatedStreet.test(place) && !compoundStreet.test(place) &&
   !place.split(/[ -]/u).some((word) => addressWords.some((pattern) => pattern.test(word)));
 const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;

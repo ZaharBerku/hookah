@@ -1632,6 +1632,31 @@ test("a numbered landmark cannot replace an earlier possible pickup", () => {
   }
 });
 
+test("punctuation on a landmark cannot turn its number into a pickup", () => {
+  for (const detail of ["магазин «АТБ»", 'ТЦ "Глобус"', "шк.", "школа,", "магазин АТБ,", "маг. «Тест»,"]) {
+    checkPickupComparison("42 " + detail + " №8", null);
+    checkPickupComparison("Київ 42 відділення, " + detail + " №8", "Відділення");
+  }
+  checkPickupComparison("склад 42, магазин «АТБ» №8", null);
+  checkPickupComparison("відділення, 42, школа, №8", "Відділення");
+});
+
+test("a carrier number before a quoted landmark remains available only for comparison", () => {
+  const recipient = { ...order, department: "НП 42 магазин «АТБ» №8", deliveryType: "warehouse" };
+  for (const code of [4, 9]) {
+    for (const number of ["8", "42", "99"]) {
+      const { shipment, review } = poll(initial, {
+        StatusCode: code, Status: "", RecipientDateTime: code === 9 ? row.RecipientDateTime : "",
+        WarehouseRecipientNumber: number, WarehouseRecipient: "Відділення №" + number,
+      }, recipient);
+      const stage = code === 9 ? "delivered" : "accepted";
+      assert.equal(shipment.carrier.stage, number === "42" ? stage : "mismatch");
+      assert.equal(provenReceipt(shipment, recipientKey(recipient)), number === "42" && code === 9);
+      assert.equal(review, null);
+    }
+  }
+});
+
 test("a clear street number or opening hours cannot swallow a comma-separated pickup", () => {
   for (const prefix of ["вул. Соборна 22, 42", "вул. 8 Березня 22, 42", "вул. Соборна, НП №42"]) {
     checkPickupEvidence(prefix + ", відділення", "warehouse");

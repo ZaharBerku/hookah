@@ -212,6 +212,7 @@ const numberBeforePickup = (left) => {
   const part = left.split(/[,;]/u).at(-1).trim();
   return /\d/u.test(part) && !trailingHours.test(left) && qualifier(part)?.trim() !== "";
 };
+const locationName = (text) => text.replace(/\p{Quotation_Mark}/gu, "").replace(/[\s.,;:–—-]+$/u, "");
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
@@ -272,9 +273,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const unboundNumber = !street && !brand && !civic && /\d/u.test(place);
   const earlier = brand || /[№#]\s*\d/u.test(place) || unboundNumber;
   const numberedPlace = !marked && /^(\D+?)(?:[№#]\s*|\s)\d/u.exec(description);
-  const landmarkName = numberedPlace && numberedPlace[1].replace(/\p{Quotation_Mark}/gu, "").replace(/\.\s*$/u, "");
   const locationDetail = nextPoint?.landmark || landmark.test(right) || nearby.test(description) ||
-    bankBranch.test(right.replace(namedPickup, "")) || (landmarkName && locationNumberPrefix.test(landmarkName));
+    bankBranch.test(right.replace(namedPickup, "")) || (numberedPlace && locationNumberPrefix.test(locationName(numberedPlace[1])));
   if (match && kind && !comma && unboundNumber && !/[№#]/u.test(numbers) && locationDetail && /\d/u.test(right)) {
     return { uncertain: true };
   }
@@ -431,11 +431,12 @@ const pointBeforeLandmark = (value, isOrderCity) => {
   if (!match) return;
   const [, prefix, first, detail] = match;
   const place = prefix.replace(/[,;:\s]+$/u, "");
+  const name = locationName(detail);
   if (dateOrMeasure(value.slice(prefix.length)) || /^(?:поверх|[эе]таж)(?!\p{L})/iu.test(detail) ||
-    namedPickup.test(detail) || brandOnly.test(detail.trim()) || !locationNumberPrefix.test(detail)) return;
+    namedPickup.test(detail) || brandOnly.test(name) || !locationNumberPrefix.test(name)) return;
   if (brandOnly.test(place)) return comparison("", first);
   if (place && /[,;]\s*$/u.test(prefix) && alternativeEnd.test(place)) return comparison(place, first);
-  if (!place || isOrderCity?.(place)) return { uncertain: true };
+  if (!place || isOrderCity?.(place) || (!namedPickup.test(value) && !awaitsHouse(place))) return { uncertain: true };
 };
 const orderHeading = (description, isOrderCity) => {
   // Split typed pairs before a tight slash can look like hours, then again for headings exposed by normalization.

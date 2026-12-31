@@ -178,6 +178,16 @@ const distinctPickup = (next, kind, first) => next &&
   ((next.number && next.number !== first) || (next.kind && next.kind !== kind));
 // Competing points can constrain a match without providing an original point for consent.
 const comparison = (noun, first) => ({ heading: pickupLabel(noun), first, numbers: [] });
+const adjacentNoun = new RegExp(String.raw`^\s+(${pickupNoun.source})(?!\p{L})`, "iu");
+const adjacentPickup = (tail, kind) => {
+  const match = adjacentNoun.exec(tail);
+  if (!match) return;
+  const type = pickupKind(pickupLabel(match[1]));
+  if (!type || type === kind) return;
+  const rest = tail.slice(match[0].length).replace(/^\s*\(?/u, "").replace(detailPrefix, "");
+  if (bankBranch.test(rest) || explicitNumber.test(rest) || (/^\d/u.test(rest) && !secondaryNumber(rest))) return;
+  return match[1];
+};
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
@@ -234,6 +244,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
     if (pair && !marker && match && possibleHouse) return { uncertain: true };
     const bound = !match || (possibleHouse && (marker || comma));
     if (bound && (pair ? marker : !secondaryNumber(first + tail, !!marker))) {
+      const adjacent = !match && !marker && after[0].includes(":") && adjacentPickup(tail, kind);
+      if (adjacent) return comparison(adjacent, first);
       if (distinctPickup(pickupAlternative(tail), kind, first)) return comparison(noun, first);
       if (!match && (!address || city || (civic && marker))) own = first;
     }

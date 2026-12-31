@@ -1477,6 +1477,26 @@ test("the type immediately after an unmarked number following a colon identifies
   checkPickupComparison("Відділення: №42 поштомат", "Відділення");
 });
 
+test("a city or carrier on the heading preserves the adjacent pickup type after a colon", () => {
+  for (const prefix of ["Київ, ", "Нова Пошта, "]) {
+    checkPickupComparison(prefix + "відділення: 8 поштомат", "Поштомат", "8");
+    checkPickupComparison(prefix + "поштомат: 8 відділення", "Відділення", "8");
+  }
+  for (const brand of ["НП", "Нова Пошта"]) {
+    checkPickupComparison("Відділення " + brand + ": 8 поштомат 24/7", "Поштомат", "8");
+    checkPickupComparison("Київ, Поштомат " + brand + ": 8 відділення", "Відділення", "8");
+  }
+});
+
+test("a bank, generic label or independently numbered point cannot override a typed heading", () => {
+  checkPickupComparison("Поштомат НП: 8 відділення банку №42", "Поштомат", "8");
+  checkPickupComparison("Київ, відділення: 8 пункт видачі", "Відділення", "8");
+  checkPickupComparison("Київ, поштомат: 8 пункт видачі", "Поштомат", "8");
+  checkPickupComparison("Київ, відділення: 8 поштомат №42", "Відділення", "8");
+  checkPickupComparison("Відділення НП: 8 поштомат 42", "Відділення", "8");
+  checkPickupComparison("Відділення НП: 8 поштомат (НП №42)", "Відділення", "8");
+});
+
 test("a spaced slash before a floor, schedule or weight preserves the displayed pickup", () => {
   for (const [detail, number] of [["2 поверх", "2"], ["9:00-18:00", "9"], ["30 кг", "30"]]) {
     checkDescribedPickup("вул. Тестова 22, відділення 42 / " + detail, "42", "warehouse", number, "22");

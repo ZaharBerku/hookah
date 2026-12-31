@@ -68,6 +68,9 @@ const awaitsHouse = (text) => {
 const orderBrand = /(?:нп|нова пошта|нової пошти|новая почта|новой почты)/giu;
 const quotedBrand = String.raw`(?:(?<quote>["'])${orderBrand.source}\k<quote>|«${orderBrand.source}»|“${orderBrand.source}”)`;
 const headingBrand = `(?:${orderBrand.source}|${quotedBrand})`;
+const postalIntroduction = new RegExp(
+  String.raw`(?<![\p{L}\d])(?:${headingBrand}[\s,;:–—-]*(?:(?:номер|н\.)\s*:?\s*)?|^(?:номер|н\.)\s*:?\s*)` +
+  String.raw`(?=(?:[№#]\s*)?\d+(?:\s*[,;]\s*|\s+)${pickupNoun.source}(?!\p{L}))`, "iu");
 const addressPrefix = (text) => text.replace(orderBrand, "").replace(/,\s*$/u, "");
 const numberedPickup = new RegExp(
   String.raw`(?<![\p{L}\d])(?:((?:[№#]\s*)?[1-9]\d{0,5})\s+)?(${pickupNoun.source})(?=[\s:(–—№#-])(\s*(?:[:(–—-]\s*)?` +
@@ -281,6 +284,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
     const postal = numberedBrand.test(numbers);
     const earlierNumber = street ? unexplainedStreetNumber(place) : /\d/u.test(place) && !calendarStreet.test(address);
     if (multiple || ((brand || earlierNumber) && (!house || afterStreet || postal))) return { uncertain: true };
+    if (!place && (postal || explicitNumber.test(numbers)) && marked && !competing && !/^\s*[,;]/u.test(suffix)) {
+      return comparison("", numbers.match(/\d+/u)[0]);
+    }
     if (city || !place || afterStreet || postal) {
       if (marked || nextPoint?.number || competing || detail?.marker || detail?.uncertain) return { uncertain: true };
       if (locationDetail) return comparison(noun, numbers.match(/\d+/u)[0]);
@@ -288,6 +294,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
         return { heading: pickupLabel(noun, numbers) };
       }
       if (!beforeAccess) return { uncertain: true };
+    }
+    if (!house && (!right || (!anchored && openingHours.test(right) && !detail?.marker && !detail?.uncertain))) {
+      return comparison(noun, numbers.match(/\d+/u)[0]);
     }
   }
   const single = kind && !earlier && !multiple;
@@ -416,11 +425,23 @@ const warehouseHeading = (value, namedOrder = false) => {
   }
   return { heading, numbers, first };
 };
+const beforeLandmark = /^([^\d№#]*?)([1-9]\d{0,5})[\s,;]+([^\d№#]+)[№#]\s*\d/u;
+const pointBeforeLandmark = (value, isOrderCity) => {
+  const match = beforeLandmark.exec(value);
+  if (!match) return;
+  const [, prefix, first, detail] = match;
+  const place = prefix.replace(/[,;:\s]+$/u, "");
+  if (dateOrMeasure(value.slice(prefix.length)) || /^(?:поверх|[эе]таж)(?!\p{L})/iu.test(detail) ||
+    namedPickup.test(detail) || brandOnly.test(detail.trim()) || !locationNumberPrefix.test(detail)) return;
+  if (brandOnly.test(place)) return comparison("", first);
+  if (place && /[,;]\s*$/u.test(prefix) && alternativeEnd.test(place)) return comparison(place, first);
+  if (!place || isOrderCity?.(place)) return { uncertain: true };
+};
 const orderHeading = (description, isOrderCity) => {
   // Split typed pairs before a tight slash can look like hours, then again for headings exposed by normalization.
   const unquoted = description.replace(/(["'])новая почта\1|«новая почта»/giu, " ")
     .replace(adjacentPickups, "$1, ");
-  const described = separateDescribedPoint(unquoted, isOrderCity);
+  const described = pointBeforeLandmark(unquoted, isOrderCity) ?? separateDescribedPoint(unquoted, isOrderCity);
   if (described?.uncertain || described?.first) return described;
   const point = normalizedOrderHeading(described?.heading ?? unquoted, isOrderCity);
   return described?.bound ? { ...point, ...described } : point;
@@ -468,6 +489,8 @@ const abbreviatedBranch = new RegExp(
 const brandBeforeType = new RegExp(String.raw`^(${headingPrefix})${headingBrand}\s+(?=${headingType}(?:$|[\s:№#]))`, "iu");
 const brandAfterType = new RegExp(String.raw`^(${headingPrefix}${headingType})\s+${headingBrand}(?=$|[\s:№#])`, "iu");
 const orderTitle = (value, isOrderCity) => {
+  const intro = postalIntroduction.exec(value);
+  if (intro && !namedPickup.test(value.slice(0, intro.index))) value = value.replace(postalIntroduction, "НП ");
   const expanded = value.replace(abbreviatedBranch, "відділення ")
     .replace(pickupAfterHours, (_, hours, noun) => hours + pickupLabel(noun));
   const hours = leadingHours.exec(expanded);

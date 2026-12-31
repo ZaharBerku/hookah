@@ -1590,6 +1590,48 @@ test("a comma before the pickup type keeps the carrier number separate from the 
   }
 });
 
+test("a separated or quoted carrier introduces the number before the pickup type", () => {
+  for (const prefix of [
+    "вул. Соборна, НП, №42", "вул. Соборна, «Нова Пошта», №42", "НП-№ 42", "Нова Пошта - 42",
+    "8 Березня 22, НП, №42", "НП номер 42", "Нової пошти 42", "НП, 42",
+  ]) {
+    checkPickupEvidence(prefix + ", відділення", "warehouse");
+    checkPickupEvidence(prefix + ",поштомат 9.00-18.00", "locker");
+  }
+  checkPickupEvidence("Київ, «Нова Пошта», 42 відділення", "warehouse");
+  checkPickupEvidence("вул. Соборна, №42, відділення", "warehouse", null);
+  checkPickupEvidence("8 Березня, 42, відділення", "warehouse", null);
+});
+
+test("a possible district number constrains both fields without supplying a question", () => {
+  for (const prefix of ["Київ, Оболонь, 42", "Київ, Оболонь №42", "8 Березня 22, №42"]) {
+    checkPickupComparison(prefix + ", відділення", "Відділення");
+    checkPickupComparison(prefix + ", поштомат", "Поштомат");
+  }
+  checkPickupComparison("Київ, Оболонь, 42, поштомат 9.00-18.00", "Поштомат");
+  checkPickupComparison("№42, відділення, поштомат №8", null);
+});
+
+test("a numbered landmark cannot replace an earlier possible pickup", () => {
+  for (const department of ["42 школа №8", "42 магазин АТБ №8", "Київ, 42, школа №8", "35035 під'їзд №3"]) {
+    checkPickupComparison(department, null, "42", "35035", "3");
+  }
+  checkPickupComparison("відділення, 42, школа №8", "Відділення");
+  for (const department of ["НП 42 школа №8", "НП, 42, школа №8"]) {
+    const recipient = { ...order, department };
+    for (const number of ["42", "8"]) {
+      const result = poll(initial, { WarehouseRecipientNumber: number }, recipient);
+      assert.equal(provenReceipt(result.shipment, recipientKey(recipient)), number === "42", department);
+      assert.equal(result.review, null, department);
+    }
+  }
+  for (const department of ["2 поверх №42", "8 Березня №42", "35-річчя Перемоги №42", "до 30 кг №42"]) {
+    const recipient = { ...order, department };
+    const result = poll(initial, { WarehouseRecipientNumber: "42" }, recipient);
+    assert.equal(provenReceipt(result.shipment, recipientKey(recipient)), true, department);
+  }
+});
+
 test("a clear street number or opening hours cannot swallow a comma-separated pickup", () => {
   for (const prefix of ["вул. Соборна 22, 42", "вул. 8 Березня 22, 42", "вул. Соборна, НП №42"]) {
     checkPickupEvidence(prefix + ", відділення", "warehouse");

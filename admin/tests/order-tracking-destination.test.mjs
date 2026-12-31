@@ -1482,6 +1482,17 @@ test("a bare name after a city cannot verify a possible house number before open
   }
 });
 
+test("punctuation and initials cannot turn a house before opening hours into a pickup", () => {
+  for (const place of [
+    "Київ, Б. Хмельницького", "Київ, 8 Березня", "Київ, ім. Шевченка", "Київ, Соборна/Франка",
+    "Київ (центр) Соборна", "Київ, М. Грушевського", "Київська обл., м. Київ, М. Грушевського",
+  ]) {
+    const department = place + " 22 відділення 9:00-18:00";
+    checkPickupComparison(department, null, "22", "9", "18", "99");
+    checkUncertainPickup(department);
+  }
+});
+
 test("a time, a bank or an unmarked house before hours or building details supplies no pickup", () => {
   for (const department of [
     "після 18 на 5 відділення", "на 42 відділення банку, поштомат №5", "Соборна 22 відділення, корпус 2",

@@ -117,9 +117,14 @@ const hoursBeforePickup = String.raw`${unmarkedHours.source}[\s,;]+`;
 const trailingHours = new RegExp(`${hoursBeforePickup}$`, "iu");
 const pickupAfterHours = new RegExp(String.raw`(${hoursBeforePickup})(${pickupNoun.source})(?!\p{L})`, "giu");
 const openingHours = new RegExp(String.raw`^(?:${allDay.source}|\d{1,2}[.:]\d{2}\s*[-–—]\s*\d{1,2}[.:]\d{2}(?!\d))`, "u");
-const bareLocation = (place) => {
-  const name = place.slice(place.lastIndexOf(",") + 1).trim();
-  return cityLabel.test(name) && !cityPrefix.test(name) && !/(?:^|\s)(?:(?:мікро)?район|р-н|мкр(?:-н)?)(?:\s|$)/iu.test(name);
+const qualifiedLocation = (place) => {
+  const parts = place.split(",");
+  const name = parts.pop().trim();
+  if (/\([^()]+\)$/u.test(name)) return true;
+  if (!parts.length) return false;
+  if (/(?:^|\s)(?:(?:мікро)?район|р-н|мкр(?:-н)?)\.?$/iu.test(name)) return true;
+  // A single initial after a city can start a street name.
+  return cityPrefix.test(name) && (!/^\p{L}[.\s]/u.test(name) || regions(parts.at(-1)).size === 1);
 };
 const weight = /^(?:до\s*)?\d+\s*(?:кг|kg)(?!\p{L})/iu;
 const entrance = /^(?:вхід|вход)\s+(?:збоку|(?:з|із|зі|с|со|через|від|от)\s+[\p{L}’'ʼ-]+)(?!\p{L})/iu;
@@ -222,7 +227,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const address = addressPrefix(place).trim();
   const street = orderStreet.test(place);
   const brand = numberedBrand.test(place);
-  const city = isOrderCity?.(address);
+  const city = isOrderCity?.(address) && (!address.includes("(") || address.endsWith(")"));
   const afterPlace = numberedAddress.test(place) || city;
   const direction = kind && !comma && !bankBranch.test(right) && /(?:^|[\s,;])(?:у|в|на)$/iu.test(place);
   const directed = direction && !/\d|[,;]\S+$/u.test(place);
@@ -238,7 +243,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const afterCivic = civic && (separatedNumber || civic[1]);
   const possibleHouse = house || (!anchored && !afterCivic);
   if (match && possibleHouse && !comma && !separatedNumber && !detail?.marker &&
-    openingHours.test(description) && (!/[,()]/u.test(place) || bareLocation(place) || allDay.test(description))) {
+    openingHours.test(description) && (!qualifiedLocation(place) || allDay.test(description))) {
     return { uncertain: true };
   }
   const earlier = brand || /[№#]\s*\d/u.test(place) || (!street && /\d/u.test(place) && !civic);

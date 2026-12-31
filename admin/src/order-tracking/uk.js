@@ -13,8 +13,9 @@ const addressWords = [
 ];
 const abbreviatedStreet = /(?:^|\s)(?:пр-т|б-р|мкр(?:-н)?)(?:\s|$)/iu;
 const compoundStreet = /(?:^|\s)(?:майдан|проїзд|тупик|мікрорайон)\s|\s(?:проїзд|тупик|мікрорайон)$/iu;
-const isCityLabel = (place) => cityLabel.test(place) && !abbreviatedStreet.test(place) && !compoundStreet.test(place) &&
-  !place.split(/[ -]/u).some((word) => addressWords.some((pattern) => pattern.test(word)));
+const hasStreetType = (place) => abbreviatedStreet.test(place) || compoundStreet.test(place) ||
+  place.split(/[ -]/u).some((word) => addressWords.some((pattern) => pattern.test(word)));
+const isCityLabel = (place) => cityLabel.test(place) && !hasStreetType(place);
 const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
 const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/giu;
 const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
@@ -534,17 +535,35 @@ const unexplainedPickupNumber = (value, { heading, first }) => {
 };
 const pickupOffice = /^(пункт)\s+(?:приймання[-–— ]видачі|при[её]ма[-–— ]выдачи)(?=$|[\s:№#(])/iu;
 const bankLocker = /^(поштомат|почтомат)\s+(?:приватбанк|«приватбанк»|“приватбанк”|(["'])приватбанк\2)(?=$|[\s:№#(])/iu;
+const directoryMarker = new RegExp(
+  String.raw`(?:(?<!\p{L})(?:${headingBrand}|${alternativeMarker})|${numberMarker.source})[\s,;:–—-]*\d`, "giu");
+const directoryAddress = (address, separated) => {
+  if (namedPickup.test(address) || numberedBrand.test(address)) return false;
+  const note = separated && /\s*\(([^()]*)\)$/u.exec(address);
+  if (note) {
+    if (/\d/u.test(note[1]) && qualifier(note[1].trim())?.trim() !== "") return false;
+    address = address.slice(0, note.index);
+  }
+  for (const { index, 0: marker } of address.matchAll(directoryMarker)) {
+    const before = address.slice(0, index).replace(/,\s*$/u, "");
+    if (!/^[№#]/u.test(marker) || (!addressComponent.test(before) && !houseNumberPrefix.test(before))) return false;
+  }
+  if (orderStreet.exec(address)?.index === 0 && !unexplainedStreetNumber(address)) return true;
+  const house = separated && civicNumber.exec(address);
+  if (!house || /[\d№#():]/u.test(address.slice(0, house.index))) return false;
+  return /,\s*\d/u.test(house[0]) || hasStreetType(address);
+};
 const directoryTitle = (value) => {
   const match = pickupOffice.exec(value) ?? bankLocker.exec(value);
   if (!match) return value;
   const [label, noun] = match;
-  const suffix = value.slice(label.length).trimStart().replace(/^:\s*/u, "");
+  const tail = value.slice(label.length).trimStart();
+  const suffix = tail.replace(/^:\s*/u, "");
   const rest = (qualifier(suffix) ?? suffix).trimStart();
   if (!rest) return noun;
   if (headingNumber.test(rest)) return noun + " " + rest;
   const address = rest.replace(/^:\s*/u, "").replace(/^пл\.\s*/iu, "площа ");
-  if (orderStreet.exec(address)?.index === 0 && !namedPickup.test(address) && !numberedBrand.test(address) &&
-    !/\d[\s,;]+[№#]/u.test(address) && !unexplainedStreetNumber(address)) return noun;
+  if (directoryAddress(address, tail.startsWith(":") || rest.startsWith(":"))) return noun;
 };
 const warehousePoint = (description, ordered, isOrderCity, deliveryType) => {
   const value = directoryTitle(description);

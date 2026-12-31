@@ -2024,11 +2024,13 @@ test("a generic pickup keeps its display number and an unmarked fraction supplie
 test("compound directory headings keep the declared number and only the known pickup type", () => {
   for (const [department, kind] of [
     ["Пункт приймання-видачі №42", null],
+    ["Пункт приймання-видачі: №42", null],
     ["Пункт приймання-видачі №42 (до 30 кг): пл. Соборна, 3", null],
     ["Пункт приймання-видачі 30 кг №42", null],
     ["Пункт приема-выдачи 42", null],
     ["Поштомат ПриватБанк №42: пл. Соборна, 3", "locker"],
     ["Поштомат ПриватБанк №42: вул. Миру, 41", "locker"],
+    ["Поштомат ПриватБанк (до 30 кг): 42", "locker"],
     ["Поштомат «ПриватБанк» №42", "locker"],
   ]) {
     checkPickupEvidence(department, kind);
@@ -2065,10 +2067,18 @@ test("a branded locker in the carrier response conflicts with a branch of the sa
 test("an unnumbered directory heading supplies neither capacity nor street number as a pickup", () => {
   for (const [department, kind] of [
     ["Пункт приймання-видачі (до 30 кг): вул. Миру, 41", null],
+    ["Пункт приймання-видачі (до 30 кг): майдан Незалежності, 2", null],
+    ["Пункт приймання-видачі: с. Зелене, вул. Миру, 41", null],
+    ["Пункт приймання-видачі: Соборна, 3", null],
+    ["Пункт приймання-видачі: набережна Перемоги 3", null],
+    ["Пункт приймання-видачі: вул. Миру, 41 (24/7)", null],
     ["Пункт приймання-видачі: пл. Соборна, 3", null],
     ["Пункт приймання-видачі 30 кг", null],
     ["Пункт приймання-видачі: 30 кг", null],
     ["Поштомат ПриватБанк: вул. Миру, буд. №41", "locker"],
+    ["Поштомат ПриватБанк: вул. Миру, №41", "locker"],
+    ["Поштомат ПриватБанк: шосе Київське, 22", "locker"],
+    ["Поштомат ПриватБанк (до 30 кг): вул. Миру, 41 (біля ринку)", "locker"],
     ["Поштомат ПриватБанк (до 30 кг): пл. Соборна, 3", "locker"],
   ]) {
     checkPickupEvidence(department, kind, null);
@@ -2082,6 +2092,30 @@ test("an unnumbered directory heading supplies neither capacity nor street numbe
   }
 });
 
+test("a directory address preserves the question and approval for the same structured point", () => {
+  for (const [department, WarehouseRecipient, kind, short] of [
+    ["Відділення №1", "Пункт приймання-видачі (до 30 кг): мікрорайон Сонячний, 14", null, ""],
+    ["Поштомат №1", 'Поштомат ПриватБанк: вул. Миру, 41 (маг. "АТБ")', "locker", "Поштомат №42"],
+  ]) {
+    const recipient = { ...order, department, deliveryType: "warehouse" };
+    const same = poll(initial, { WarehouseRecipient }, recipient);
+    assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, WarehouseRecipient);
+    assert.equal(same.review, null);
+
+    const fields = { WarehouseRecipient, WarehouseRecipientNumber: "42" };
+    const pending = poll(initial, { ...fields, StatusCode: 4, Status: "", RecipientDateTime: "" }, recipient);
+    assert.equal(pending.shipment.carrier.stage, "mismatch");
+    assert.deepEqual(pending.review?.disputed, ["branch"]);
+    assert.deepEqual(pending.review.destination, { city: "Київ", region: null, branch: "42", kind });
+    assert.equal(poll(pending, fields, recipient).review, pending.review);
+
+    const approved = approve(poll(initial, { ...fields, WarehouseRecipient: short }, recipient));
+    const fresh = poll(approved, fields, recipient);
+    assert.equal(fresh.review, approved.review);
+    assert.equal(provenReceipt(fresh.shipment, recipientKey(recipient)), true);
+  }
+});
+
 test("an unknown locker site and competing directory numbers cannot authorize a second point", () => {
   checkUncertainPickup("Поштомат Невідомий магазин №42");
   for (const suffix of ["невідомий магазин №42", "(до 30 кг): магазин «АТБ» №42", ": вул. Миру, 41, №42"]) {
@@ -2092,6 +2126,28 @@ test("an unknown locker site and competing directory numbers cannot authorize a 
     assert.equal(result.review, null, department);
   }
   checkPickupComparison("Поштомат ПриватБанк №42, відділення №8", "Поштомат");
+});
+
+test("a directory address cannot hide an unexplained number or competing pickup", () => {
+  const address = "майдан Незалежності, 2";
+  for (const department of [
+    "Пункт приймання-видачі (42): " + address,
+    "Поштомат ПриватБанк (до 30 кг, №42): " + address,
+    "Поштомат ПриватБанк: " + address + " (42)",
+    "Пункт приймання-видачі: вул. Миру 41 (42)",
+    "Пункт приймання-видачі: НП, 42",
+    "Поштомат ПриватБанк: вул. Миру НП-42",
+    "Поштомат ПриватБанк: склад 42",
+    "Пункт приймання-видачі: вул. Миру, магазин №42",
+    "Поштомат ПриватБанк: вул. Миру, 41, магазин №42",
+    ...["магазин №42", "відділення 42", "НП 8", "НП-42", "номер 42", "н. 42", "або 42"].map(
+      (detail) => "Пункт приймання-видачі (до 30 кг): " + address + ", " + detail),
+  ]) {
+    const result = poll(initial, { WarehouseRecipient: department });
+    assert.equal(result.shipment.carrier.stage, "mismatch", department);
+    assert.equal(result.review, null, department);
+    checkUncertainPickup(department);
+  }
 });
 
 test("a compound house number keeps a marked pickup ahead of a numbered landmark", () => {

@@ -1,6 +1,8 @@
 "use strict";
 
 const { destinationChecks, retiredPoint, words } = require("./destination");
+const { hash } = require("node:crypto");
+const { deliveryRecipient } = require("../order-portal/recipient");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const { spellingVariant, statusLabel, redirectLabel, differentDeliveryBranch, statusConflict } = require("./uk");
@@ -12,6 +14,7 @@ const BLOCKED = new Set(["mismatch", ...TERMINAL, "redirected"]);
 const REDIRECT_FIELDS = new Set([
   "LastCreatedOnTheBasisDocumentType", "LastCreatedOnTheBasisDateTime", "LastCreatedOnTheBasisPayerType",
 ]);
+const SETTLED = new Set(["created", "accepted", "delivered"]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
 const carrierTime = (value) => {
@@ -172,8 +175,8 @@ const evaluate = (order, row, now, previous, key, review) => {
   };
   if (TERMINAL.has(stage)) return result({ stage }, ["old", "deleted"].includes(stage) ? notice(stage) : null);
 
-  const direct = ["created", "accepted", "delivered"].includes(stage);
-  const person = recipientChecks(order, row ?? {});
+  const direct = SETTLED.has(stage);
+  const person = recipientChecks(deliveryRecipient(order), row ?? {});
   const checks = { ...person, ...address.checks };
   for (const [field, check] of Object.entries(checks)) {
     if (check === "mismatch") conflicts[field] = key;
@@ -224,30 +227,87 @@ const evaluate = (order, row, now, previous, key, review) => {
 const assess = (order, row, now, previous, key = recipientKey(order)) =>
   evaluate(order, row, now, previous, key, null).carrier;
 
-const reviewObservation = (shipment, order, rows, key, checkedAt, review) => {
-  const row = rows?.get(shipment.ttn);
-  const { carrier, review: next } = evaluate(order, row?.Number === shipment.ttn ? row : null,
-    checkedAt, shipment.carrier, key, review?.recipientKey === key ? review : null);
-  const confirmedFor = !BLOCKED.has(carrier.stage) && shipment.confirmedFor === key ? key : null;
-  return {
-    shipment: {
-      ...shipment, confirmedFor,
-      carrier: { ...carrier, identity: carrier.identity ?? null, recipientKey: key, checkedAt },
-    },
-    review: next,
-  };
-};
-
-const observe = (shipment, order, rows, key, checkedAt) =>
-  reviewObservation(shipment, order, rows, key, checkedAt, null).shipment;
-
 const verifiedRecipient = ({ carrier, confirmedFor }, key) => {
   if (carrier.destinationApproved && carrier.recipientKey !== key) return false;
   return carrier.identity === "matched" ||
     (carrier.identity === "missing" && (confirmedFor === key || carrier.destinationApproved === true));
 };
 
+const dated = (at, now) => Number.isSafeInteger(at) && at > 0 && at <= now;
+const parcelKey = (shipment, key) => hash("sha256", key + ":" + shipment.ttn);
+const inTransit = (observation) => ["accepted", "delivered"].includes(observation?.stage) &&
+  ["matched", "missing"].includes(observation.identity);
+
+// A recipient edit invalidates display and handoff evidence, but cannot rule out goods on this label.
+function movementAt(shipment, now) {
+  const { carrier } = shipment;
+  if (!carrier?.recipientKey || !dated(carrier.checkedAt, now)) return null;
+  if (inTransit(carrier)) return carrier.checkedAt;
+  const saved = carrier.earlierMovement ??
+    (carrier.stage === "retry" && inTransit(carrier.lastVerified) ? carrier.lastVerified : null);
+  return saved && dated(saved.checkedAt, carrier.checkedAt) && saved.parcelKey === parcelKey(shipment, carrier.recipientKey)
+    ? saved.checkedAt : null;
+}
+
+const uncertainContents = (shipment, now) => {
+  const { carrier } = shipment;
+  if (["return", "refused", "redirected", "linked"].includes(carrier?.stage)) {
+    return dated(carrier.checkedAt, now);
+  }
+  return movementAt(shipment, now) != null;
+};
+
+const buyerObservation = (shipment, key, now) => {
+  const carrier = shipment?.carrier;
+  if (carrier?.recipientKey !== key || !dated(carrier.checkedAt, now)) return null;
+  if (carrier.stage !== "retry") return carrier;
+  const saved = carrier.lastVerified;
+  if (!SETTLED.has(saved?.stage) || !dated(saved.checkedAt, carrier.checkedAt) ||
+      saved.parcelKey !== parcelKey(shipment, key) ||
+      !verifiedRecipient({ carrier: saved, confirmedFor: shipment.confirmedFor }, key)) return null;
+  return saved;
+};
+
+const reviewObservation = (shipment, order, rows, key, checkedAt, review) => {
+  const row = rows?.get(shipment.ttn);
+  const { carrier: result, review: next } = evaluate(order, row?.Number === shipment.ttn ? row : null,
+    checkedAt, shipment.carrier, key, review?.recipientKey === key ? review : null);
+  const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
+  if (TERMINAL.has(shipment.carrier?.stage) || (!row && BLOCKED.has(result.stage) && shipment.carrier?.stage === result.stage)) {
+    return { shipment: { ...shipment, confirmedFor }, review: next };
+  }
+  const carrier = { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt };
+  if (!TERMINAL.has(carrier.stage) && !inTransit(carrier)) {
+    const earlier = movementAt(shipment, checkedAt);
+    if (earlier != null) carrier.earlierMovement = { parcelKey: parcelKey(shipment, key), checkedAt: earlier };
+  }
+  if (result.stage === "retry") {
+    const last = buyerObservation(shipment, key, checkedAt);
+    if (SETTLED.has(last?.stage) && verifiedRecipient({ carrier: last, confirmedFor }, key)) {
+      // Keep one dated display fact. Only the top-level observation can drive a transition.
+      carrier.lastVerified = {
+        parcelKey: parcelKey(shipment, key), stage: last.stage, identity: last.identity, checkedAt: last.checkedAt,
+        ...(last.destinationApproved && { destinationApproved: true, recipientKey: key }),
+      };
+    }
+  }
+  return { shipment: { ...shipment, confirmedFor, carrier }, review: next };
+};
+
+const observe = (shipment, order, rows, key, checkedAt) =>
+  reviewObservation(shipment, order, rows, key, checkedAt, null).shipment;
+
+function uncertainMovement({ ttn, carrier }, order, rows, now) {
+  if (!["linked", "unknown"].includes(carrier.stage)) return false;
+  const row = rows?.get(ttn);
+  if (!row || !(typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode))) return false;
+  const code = String(row.StatusCode);
+  const created = carrierTime(row.DateCreated);
+  const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
+  return (ACCEPTED.has(code) || RECEIVED.has(code)) && created >= Math.floor(placed / 1000) * 1000 && created <= now;
+}
+
 const provenReceipt = (shipment, key) =>
   shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
 
-module.exports = { assess, observe, reviewObservation, BLOCKED, verifiedRecipient, provenReceipt };
+module.exports = { assess, observe, reviewObservation, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents, uncertainMovement };

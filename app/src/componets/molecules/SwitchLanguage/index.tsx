@@ -4,6 +4,7 @@ import cx from "clsx";
 import { useLocale, useTranslations } from "next-intl";
 import { FC } from "react";
 
+import { accountAddress } from "@/lib/accountReturn";
 import { usePathname, locales, useRouter } from "@/utils/navigation";
 
 interface SwitchLanguageProps {
@@ -24,6 +25,10 @@ const SwitchLanguage: FC<SwitchLanguageProps> = ({
   const currentLocation = useLocale();
   const t = useTranslations("A11y");
   const handleChangeLanguage = (lang: "uk" | "ru") => {
+    if (pathname === "/account") {
+      router.replace(accountAddress(window.location.search), { locale: lang });
+      return;
+    }
     const alternate = document.head.querySelector<HTMLLinkElement>(
       `link[rel="alternate"][hreflang="${lang}"]`
     );

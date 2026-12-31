@@ -1,5 +1,6 @@
 "use strict";
 
+const { withOrderAccess } = require("../order-portal/types");
 const { WEBHOOK_HEADERS } = require("../net/request-gate");
 const { secretMatches } = require("../net/webhook-secrets");
 const { pushConfig, recordNotification } = require("./push");
@@ -57,7 +58,7 @@ const registerOrderTrackingRoutes = (strapi) => {
           const { hint = null, at } = latestHint(body.history_tracking);
           const saved = await recordNotification(strapi, ttn, { code: typeof hint === "string" ? hint : "", at })
             .then(() => true, () => false);
-          checkTracking(strapi, { ttn, hint });
+          withOrderAccess(() => checkTracking(strapi, { ttn, hint }));
           if (!saved) {
             strapi.log.warn("Tracking notification was not saved");
             ctx.status = 503;

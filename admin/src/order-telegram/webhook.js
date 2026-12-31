@@ -1,5 +1,6 @@
 "use strict";
 
+const { withOrderAccess } = require("../order-portal/types");
 const { WEBHOOK_HEADERS } = require("../net/request-gate");
 const { secretMatches } = require("../net/webhook-secrets");
 const { TelegramError, scrub } = require("../telegram/client");
@@ -32,7 +33,7 @@ const handlerOf = (strapi) => {
 const recover = async (strapi, orderId, signal) => {
   if (!orderId) await pruneIncoming(strapi);
   if (!signal?.aborted && readOrderTelegramConfig(strapi).ready) {
-    await handlerOf(strapi).recover(orderId, signal);
+    await withOrderAccess(() => handlerOf(strapi).recover(orderId, signal));
   }
 };
 
@@ -132,7 +133,7 @@ const registerOrderTelegramRoutes = (strapi) => {
             return;
           }
           try {
-            await dispatch(strapi, ctx.request.body);
+            await withOrderAccess(() => dispatch(strapi, ctx.request.body));
           } catch (error) {
             strapi.log.error(`Telegram update was not handled: ${errorText(error, config.botToken)}`);
             ctx.status = 500;

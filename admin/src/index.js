@@ -1,4 +1,9 @@
 "use strict";
+const { PRIVATE_TYPES, guardCustomerData } = require("./customer-account/types");
+const { registerCustomerPermissions, registerCustomerRoutes } = require("./customer-account/admin-routes");
+const { guardPortalOrders } = require("./api/order/utils/document-middleware");
+const { revokeBlockedSessions } = require("./customer-account/sessions");
+const { scheduleExpiry } = require("./customer-account/expiry");
 const { intArg, nonNull } = require("nexus");
 const {
   productDocumentMiddleware,
@@ -103,7 +108,8 @@ const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 const ratingChecks = new WeakMap();
 
 module.exports = {
-  register({ strapi }) {
+  async register({ strapi }) {
+    await registerCustomerPermissions(strapi);
     strapi.get("middlewares").extend("strapi::body", withCallerLimits);
     strapi.customFields.register({ name: "document-picker", type: "string" });
     strapi.customFields.register({ name: "companion-kind", type: "string" });
@@ -143,6 +149,8 @@ module.exports = {
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
+    for (const uid of PRIVATE_TYPES) extensionService.shadowCRUD(uid).disable();
+    extensionService.shadowCRUD("plugin::users-permissions.user").disableQueries();
     extensionService.shadowCRUD(SET).disable();
     extensionService.shadowCRUD(COMPANIONS).disable();
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
@@ -182,8 +190,12 @@ module.exports = {
     }));
   },
   async bootstrap({ strapi }) {
+    guardCustomerData(strapi);
+    guardPortalOrders(strapi);
+    revokeBlockedSessions(strapi);
     registerStorefrontRefreshRoute(strapi);
     registerOwnStockRoutes(strapi);
+    registerCustomerRoutes(strapi);
     registerPriceRuleRoutes(strapi);
     registerMediaRefresh(strapi);
     registerDeferredAvif(strapi);
@@ -208,6 +220,7 @@ module.exports = {
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
     if (process.env.NODE_ENV !== "test") {
+      scheduleExpiry(strapi);
       bootOrderTelegramWhenListening(strapi);
       startActiveIndex(strapi);
       startOrderPins(strapi);

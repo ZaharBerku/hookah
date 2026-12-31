@@ -8,6 +8,8 @@ const {
   createLockWaitLimit,
 } = require("./order-stock");
 
+const { submission } = require("../../../order-portal/types");
+
 const LOCK_KEY = 815_200_518;
 const PHONE_LOCK_WAIT_MS = 2000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -37,7 +39,7 @@ const phoneKey = (phone) =>
 
 const isStorefrontOrder = (strapi, data) =>
   Boolean(data.idempotencyKey) &&
-  strapi.requestContext.get()?.state?.route?.info?.type === "content-api";
+  (submission.getStore() || strapi.requestContext.get()?.state?.route?.info?.type === "content-api");
 
 const lockPhone = async (trx, phone) => {
   if (trx.client?.dialect !== "postgresql") return;

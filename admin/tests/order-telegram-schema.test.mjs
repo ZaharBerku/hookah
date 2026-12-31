@@ -89,13 +89,17 @@ test("an order post links to its order and holds one channel message", () => {
   assert.equal(attributes.snapshot.type, "json");
   assert.equal(attributes.snapshotVersion.type, "integer");
   assert.equal(attributes.deliveryId.type, "string");
-  assert.equal(orderSchema.attributes.notifyDelivery.type, "json");
+  assert.deepEqual(orderSchema.attributes.notifyDelivery, {
+    type: "json",
+    private: true,
+    configurable: false,
+    visible: false,
+  });
   for (const field of [
     attributes.channelId,
     attributes.snapshot,
     attributes.snapshotVersion,
     attributes.deliveryId,
-    orderSchema.attributes.notifyDelivery,
   ]) {
     assert.equal(field.private, true);
     assert.equal(field.configurable, false);

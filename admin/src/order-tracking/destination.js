@@ -1,5 +1,6 @@
 "use strict";
 
+const { deliveryRecipient } = require("../order-portal/recipient");
 const { cityPrefix, isCityLabel, regionName, regions, warehousePoint, spellingVariant } = require("./uk");
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -83,7 +84,8 @@ const retiredPoint = ({ phase, destination, summary }) => {
 };
 
 const destinationChecks = (order, row, previous) => {
-  const contacts = new Set([order.name, order.lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
+  const { name, lastName } = deliveryRecipient(order);
+  const contacts = new Set([order.name, order.lastName, name, lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
   const isOrderCity = (prefix) => {
     const city = cityOf(typeof order.address === "string" ? order.address : "");
     return isCityLabel(city) && compareCity(city, cityOf(prefix.split(",").at(-1))) !== "mismatch";

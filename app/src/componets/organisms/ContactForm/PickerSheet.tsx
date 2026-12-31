@@ -48,6 +48,7 @@ const PickerSheet: FC<PickerSheetProps> = ({
         onClose={onClose}
         labelledBy={titleId}
         classes={{
+          wrapper: "ph-no-capture",
           container:
             "flex flex-col gap-4 w-full max-w-2xl !h-[90dvh] !max-h-[90dvh] !overflow-hidden"
         }}

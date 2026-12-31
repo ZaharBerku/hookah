@@ -8,7 +8,7 @@ const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVers
 const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
-const { COMMAND_SYNTAX, addedSyntax, classifyComment } = require("./commands");
+const { COMMAND_SYNTAX, requiredSyntax, classifyComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
@@ -34,6 +34,14 @@ const commandKey = (message, { anonymous, authorId, media, sentAt }, command) =>
   return hash([message.from?.id, message.sender_chat?.id, anonymous, sentAt, media, file,
     message.text, message.caption, command]);
 };
+
+function maskCommand(event, command) {
+  event.minimum = requiredSyntax(event);
+  event.described = { ...event.described, text: "[tracking]" };
+  if (command?.type === "tracking") event.tracking = command;
+  else if (command?.refundKind) event.refundChoice = command;
+  else if (command) event.rejection = command;
+}
 
 const codec = (strapi) => {
   const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")?.[0];
@@ -178,7 +186,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     if (!channel) return;
     const orderId = (await links(trx).where(postKey, post.id).first(orderKey))?.[orderKey] ?? null;
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
-    const data = { ...event, channel, syntax: COMMAND_SYNTAX, extended: addedSyntax.test(text) };
+    const data = { ...event, channel, syntax: COMMAND_SYNTAX, minimum: requiredSyntax(event) };
     const eventKey = keyFor(post.id, data, revision);
     const { command, masked } = classifyComment(text);
     if (command) {
@@ -197,11 +205,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
         else if (edit) data.priorEdit = true;
       }
     }
-    if (masked) {
-      data.described = { ...described, text: "[tracking]" };
-      if (command?.type === "tracking") data.tracking = command;
-      else if (command) data.rejection = command;
-    }
+    if (masked) maskCommand(data, command);
     const positions = !isEdit && command?.type === "items" && command.kind !== "add"
       ? command.lines.map(({ position }) => position) : [];
     const [inserted] = await jobs(trx).insert({
@@ -237,7 +241,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
         try {
           const input = open(event);
           const command = commandFacts(input);
-          if (input.extended) command.extended = true;
+          command.minimum = requiredSyntax(input);
           if (command.removals) {
             if (event.order_id) command.expected = expectedVersion(event);
             else command.receivedAt = event.created_at;
@@ -278,7 +282,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     }
     const hasStatus = rows.some((row) => row.kind === "status");
     const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
-      (row.kind === "status" || commands.get(row.id)?.changesItems || commands.get(row.id)?.extended))
+      (row.kind === "status" || commands.get(row.id)?.changesItems || commands.get(row.id)?.minimum > 1))
       .map((row) => row.message_id);
     if (!waiting.length && !needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
@@ -374,6 +378,10 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { id, owner, order_id: orderId } = row;
     const owned = (trx) => jobs(trx).where({ id, owner });
     const event = open(row);
+    if (event.syntax !== COMMAND_SYNTAX && !event.tracking && !event.rejection) {
+      const { command, masked } = classifyComment(event.described.text);
+      if (masked) maskCommand(event, command);
+    }
     event.expected = expectedVersion(row);
     const check = async (trx) => {
       if (!currentScope()) throw new LostClaim();

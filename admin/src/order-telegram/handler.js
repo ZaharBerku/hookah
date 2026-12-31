@@ -2,6 +2,9 @@
 
 const { ORDER_UID, REFUND, STATUS } = require("../api/order/utils/order-domain");
 const { runOrderCommand, verifyCommand } = require("../api/order/utils/order-commands");
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { agreedMoney, readPayments, paymentTotals } = require("../order-portal/settlement");
+const { MAX_DELIVERY_LOSS, isDeliveryLoss } = require("../api/order/utils/order-delivery-loss");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
@@ -12,7 +15,7 @@ const { TelegramError, scrub } = require("../telegram/client");
 const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { eventCommand, syntaxAllows } = require("./commands");
+const { eventCommand, requiredSyntax, syntaxAllows } = require("./commands");
 const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
@@ -20,6 +23,7 @@ const { linesMatchPost, recordThread } = require("./posts");
 const { handleReviewCallback, wakeShipmentReviews } = require("./shipment-reviews");
 const { manualWarnings } = require("./shipment-reviews.uk");
 const {
+  LOSS_REPLIES,
   PAYMENT_REPLIES,
   REPLIES,
   describeChange,
@@ -34,6 +38,9 @@ const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
 
 const holdsMoney = (payment) =>
   payment?.refund === REFUND.partial || (Boolean(payment?.paid) && payment.refund !== REFUND.full);
+
+const repliesOf = (command) =>
+  isDeliveryLoss(command) ? LOSS_REPLIES : command.type === "payment" ? PAYMENT_REPLIES : REPLIES;
 
 const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs }) => {
   const checkAdmin = createAdminCheck({ client, now, adminCacheMs });
@@ -80,13 +87,34 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       ?.statusSet ?? null;
 
   // Runs after a committed change, so a failed read must not cost the report about that change.
-  const paymentWarning = async (orderId, applies, text) => {
+  const paymentWarning = async (orderId, status) => {
+    const completed = status === STATUS.done;
+    const cancelled = status === STATUS.cancelled;
     try {
-      const payment = await strapi.db.query(ORDER_UID).findOne({ where: { id: orderId }, select: ["paid", "refund"] });
-      return applies(payment) ? text : null;
+      const payment = await strapi.db.query(ORDER_UID).findOne({
+        where: { id: orderId },
+        select: ["paid", "refund", "checkoutVersion", "documentId", "revision", "order", "contentRevision",
+          ...(completed ? ["orderStatus"] : [])],
+      });
+      if (completed && payment?.orderStatus !== STATUS.done) return null;
+      if (payment?.checkoutVersion === 2 && payment.order?.some((line) => line.salePricing)) {
+        if (!cancelled && !completed) return null;
+        const entries = (await readPayments(strapi, [payment])).get(payment.documentId);
+        if (completed) {
+          const sale = await readPricing(strapi, payment.documentId, payment.contentRevision);
+          if (!sale) return PAYMENT_REPLIES.verifyFailed;
+          const money = agreedMoney(payment, sale.quote, entries);
+          return money.awaitingPaymentVerification ? PAYMENT_REPLIES.verify(money.collectibleKop / 100) : null;
+        }
+        const { paidKop, refundedKop } = paymentTotals(entries);
+        return paidKop > refundedKop ? PAYMENT_REPLIES.returnBalance((paidKop - refundedKop) / 100) : null;
+      }
+      if (completed) return null;
+      if (cancelled) return holdsMoney(payment) ? PAYMENT_REPLIES.returnMoney : null;
+      return payment?.refund === REFUND.partial ? PAYMENT_REPLIES.itemsChanged : null;
     } catch (error) {
       strapi.log.error(`Order ${orderId} payment could not be read: ${errorText(error)}`);
-      return PAYMENT_REPLIES.unknown;
+      return completed ? PAYMENT_REPLIES.verifyFailed : PAYMENT_REPLIES.unknown;
     }
   };
 
@@ -115,6 +143,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     await thumbsUp(messageId);
     const reminder = manualWarnings[result.shipmentWarning];
     if (reminder && trackingConfig(strapi).mode === "live") void reply(messageId, reminder, { privateReply: true });
+    if (result.statusSet === STATUS.done) {
+      const warning = await paymentWarning(orderId, STATUS.done);
+      if (warning) await reply(messageId, warning);
+    }
     if (result.outcome === "same") return;
     const { reasonOnly, emptied, zeroed, unmatched, statusSet } = result;
     const zeroedText = describeZeroed(zeroed);
@@ -123,29 +155,47 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       : reasonOnly ? REPLIES.reasonOnly : zeroedText;
     if (summary) await reply(messageId, summary);
     if (statusSet === STATUS.cancelled && !reasonOnly) {
-      const warning = await paymentWarning(orderId, holdsMoney, PAYMENT_REPLIES.returnMoney);
-      if (warning) await reply(messageId, warning);
+      const warning = await paymentWarning(orderId, STATUS.cancelled);
+      const notes = [warning, result.remindLoss && LOSS_REPLIES.remind].filter(Boolean);
+      if (notes.length) await reply(messageId, notes.join("\n"));
     }
     if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
     await refreshStatus(orderId, messageId);
   };
 
-  const answerPayment = async (orderId, messageId, command, result) => {
-    const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
-    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin, { privateReply: true });
-    if (refusal) {
-      const text = refusal === "tooMuch" ? PAYMENT_REPLIES.tooMuch(total) : PAYMENT_REPLIES[refusal];
-      return reply(messageId, text, { privateReply: true });
-    }
+  const settlePayment = async (orderId, messageId, outcome, lines, postFailed) => {
     queueOrderReport(strapi, orderId);
     if (outcome === "payment") {
       await thumbsUp(messageId);
-      const answer = notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
-        : notice === "full" ? PAYMENT_REPLIES.full(total) : PAYMENT_REPLIES[notice];
-      const lines = [answer, itemsChanged && PAYMENT_REPLIES.itemsChanged, noStatus && PAYMENT_REPLIES.noStatus];
-      if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"));
+      if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"), { privateReply: true });
     }
-    if (await refreshPosts(orderId) && outcome === "payment") await reply(messageId, PAYMENT_REPLIES.postFailed);
+    if (await refreshPosts(orderId) && outcome === "payment") await reply(messageId, postFailed, { privateReply: true });
+  };
+
+  const answerPayment = async (orderId, messageId, command, result) => {
+    const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
+    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin, { privateReply: true });
+    if (refusal === "chooseRefund") return reply(messageId, PAYMENT_REPLIES.chooseRefund(result), { privateReply: true });
+    if (refusal) {
+      const text = ["tooMuch", "abovePayment"].includes(refusal) ? PAYMENT_REPLIES[refusal](total) : PAYMENT_REPLIES[refusal];
+      return reply(messageId, text, { privateReply: true });
+    }
+    const answer = result.returnedKop ? PAYMENT_REPLIES.returned(result)
+      : notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
+      : notice === "full" ? PAYMENT_REPLIES.full(total) : PAYMENT_REPLIES[notice];
+    const lines = [answer, itemsChanged && PAYMENT_REPLIES.itemsChanged, noStatus && PAYMENT_REPLIES.noStatus];
+    await settlePayment(orderId, messageId, outcome, lines, PAYMENT_REPLIES.postFailed);
+  };
+
+  const answerLoss = async (orderId, messageId, result) => {
+    const { outcome, refusal, amount, noStatus } = result;
+    if (outcome === "denied") return reply(messageId, LOSS_REPLIES.notAdmin, { privateReply: true });
+    if (refusal) {
+      const text = refusal === "tooMuch" ? LOSS_REPLIES.tooMuch(MAX_DELIVERY_LOSS) : LOSS_REPLIES[refusal];
+      return reply(messageId, text, { privateReply: true });
+    }
+    const lines = [amount && LOSS_REPLIES.recorded(amount), noStatus && PAYMENT_REPLIES.noStatus];
+    await settlePayment(orderId, messageId, outcome, lines, amount ? LOSS_REPLIES.postFailed : LOSS_REPLIES.clearFailed);
   };
 
   const answerItems = async (orderId, messageId, command, result) => {
@@ -153,7 +203,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     await thumbsUp(messageId);
     const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
     const warning = command.kind === "remove"
-      ? await paymentWarning(orderId, (payment) => payment?.refund === REFUND.partial, PAYMENT_REPLIES.itemsChanged)
+      ? await paymentWarning(orderId)
       : null;
     await reply(messageId, [summary, warning].filter(Boolean).join("\n"));
     if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);
@@ -169,8 +219,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const { described, isEdit, updateId, expected } = event;
     const { messageId, authorName, authorId } = described;
     const payment = command.type === "payment";
+    const loss = isDeliveryLoss(command);
     const items = command.type === "items";
-    const failure = payment ? PAYMENT_REPLIES.failed : items ? REPLIES.itemsFailed : REPLIES.failed;
+    const failure = items ? REPLIES.itemsFailed : repliesOf(command).failed;
     const { redelivered } = comment;
     const admin = !comment.state?.outcome && await authorize(described, context, payment || !comment.created);
     let result;
@@ -185,7 +236,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (!result) return "queued";
     } catch (error) {
       if (error instanceof LostClaim) throw error;
-      const action = items ? "items were" : payment ? "payment was" : "status was";
+      const action = items ? "items were" : loss ? "delivery loss was" : payment ? "payment was" : "status was";
       strapi.log.error(`Order ${orderId} ${action} not changed or confirmation failed for comment ${messageId}: ${errorText(error)}`);
       if (await context.notify()) await reply(messageId, failure, { privateReply: true });
       throw new Error("Could not process the order command");
@@ -203,13 +254,17 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     const { outcome, repeated, refusal, problems, productProblems } = result;
     if (outcome === "ignored" || outcome === "note") return outcome;
-    if (outcome === "stale") {
+    if (outcome === "proposed") {
+      await reply(messageId, REPLIES.proposed, { privateReply: true });
+    } else if (outcome === "stale") {
       await reply(messageId, REPLIES.stale, { privateReply: true });
     } else if (outcome === "failed") {
       const shortage = items
         ? command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage
         : REPLIES.outOfStock;
       if (!repeated) await reply(messageId, result.shortage ? shortage : REPLIES.invalid, { privateReply: true });
+    } else if (loss) {
+      await answerLoss(orderId, messageId, result);
     } else if (payment) {
       await answerPayment(orderId, messageId, command, result);
     } else if (outcome === "duplicate" || repeated) {
@@ -251,7 +306,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const admin = await authorize(described, context, true);
     const refused = await context.commit((trx) => refuseEditedCommand(strapi, trx, comment, admin));
     if (refused) {
-      const messages = payment ? PAYMENT_REPLIES : REPLIES;
+      const messages = repliesOf(command);
       const text = admin ? messages.edited : tracking ? trackingReplies.denied : messages.notAdmin;
       await reply(messageId, text, { privateReply: true });
     }
@@ -267,7 +322,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         updateId, syntax, check: context.check,
       });
       if (comment.ignored) return "ignored";
-      if (isEdit || hasDecision(comment) || !syntaxAllows(comment.state?.syntax, event.extended)) return "note";
+      if (isEdit || hasDecision(comment) || !syntaxAllows(comment.state?.syntax, requiredSyntax(event))) return "note";
       if (comment.outdated || context.editedBeforeClaim) {
         return await handleEditedOriginal(order, comment, described, command, context);
       }
@@ -314,7 +369,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     });
     if (comment.ignored) return "ignored";
     const { messageId } = described;
-    if (!incoming || !syntaxAllows(comment.state?.syntax, event.extended)) return "note";
+    if (!incoming || !syntaxAllows(comment.state?.syntax, requiredSyntax(event))) return "note";
     if (isEdit && (event.unchangedStatus || comment.outdated || comment.state?.decision?.emptied ||
       Number(order.statusCommentId) !== messageId)) return "note";
     const sameText = comment.text === described.text;

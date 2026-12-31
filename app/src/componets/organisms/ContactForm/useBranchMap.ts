@@ -93,6 +93,8 @@ const useBranchMap = (options: BranchMapOptions) => {
   }, []);
 
   const discard = useCallback(() => {
+    attempt.current += 1;
+    loading.current = false;
     stopWaiting();
     widget.current?.hide();
     widget.current?.destroy();
@@ -108,7 +110,15 @@ const useBranchMap = (options: BranchMapOptions) => {
   }, [discard]);
 
   const present = useCallback(() => {
-    widget.current?.show();
+    const current = widget.current;
+    if (!current) return;
+    try {
+      current.show();
+    } catch {
+      if (widget.current === current) fail();
+      return;
+    }
+    if (widget.current !== current) return;
     setStatus("ready");
     if (ready.current || readyTimer.current) return;
     readyTimer.current = setTimeout(fail, BRANCH_MAP_READY_TIMEOUT);
@@ -127,7 +137,6 @@ const useBranchMap = (options: BranchMapOptions) => {
 
   useEffect(() => {
     if (enabled) return;
-    attempt.current += 1;
     loading.current = false;
     if (ready.current) widget.current?.hide();
     else discard();
@@ -156,8 +165,11 @@ const useBranchMap = (options: BranchMapOptions) => {
       if (!mounted.current || started !== attempt.current) return;
       const city = latest.current.city;
       ready.current = false;
-      widget.current = new NovaPostWidget({
-        container: document.createElement("div"),
+      const active = () => mounted.current && started === attempt.current;
+      const container = document.createElement("div");
+      container.className = "ph-no-capture";
+      const created = new NovaPostWidget({
+        container,
         variant: "widget",
         viewMode: "popup",
         country: "UA",
@@ -165,23 +177,32 @@ const useBranchMap = (options: BranchMapOptions) => {
         theme: "light",
         ...(city && { city: city.name }),
         onReady: () => {
+          if (!active()) return;
           ready.current = true;
           stopWaiting();
         },
         onSelect: (division: MapDivision) => {
-          if (!latest.current.enabled) return;
+          if (!active() || !latest.current.enabled) return;
           shownCity.current = null;
           latest.current.onSelect(division);
         },
         onClear: () => {
-          if (latest.current.enabled) latest.current.onClear();
+          if (active() && latest.current.enabled) latest.current.onClear();
         },
         onClose: () => {
+          if (!active()) return;
           stopWaiting();
           latest.current.onClose();
         },
-        onError: fail
+        onError: () => {
+          if (active()) fail();
+        }
       });
+      if (!active()) {
+        created.destroy();
+        return;
+      }
+      widget.current = created;
       shownCity.current = city?.key ?? null;
       present();
     } catch {

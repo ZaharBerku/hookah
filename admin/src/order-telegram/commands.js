@@ -3,9 +3,9 @@
 const { containsTrackingData, parseTracking } = require("../order-tracking/commands");
 const { ttnWord } = require("../order-tracking/uk");
 const {
-  PAYMENT_EMOJI, PAYMENT_INPUT, PAYMENT_UNDO, REFUND_AMOUNT, REASON, STATUS, STATUS_BY_EMOJI,
+  LOSS_EMOJI, PAYMENT_EMOJI, PAYMENT_INPUT, PAYMENT_UNDO, REFUND_AMOUNT, REASON, STATUS, STATUS_BY_EMOJI,
 } = require("./texts");
-const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
+const { MAX_DELIVERY_LOSS, MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
 
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
@@ -140,17 +140,33 @@ function parseLines(rest, format) {
   return lines;
 }
 
+const refundChoice = /^(🛒|💳)[\uFE0E\uFE0F]?\s+(\d{20})$/u;
+const legacyChoice = /^(goods|advance)\s+#([a-f0-9]{16})$/;
+const payment = (action, amount = null) => ({ type: "payment", action, amount });
+
 function parsePayment(emoji, rest) {
-  const payment = (action, amount = null) => ({ type: "payment", action, amount });
   const paid = emoji === PAYMENT_EMOJI.paid;
-  if (!rest) return payment(paid ? "paid" : "refund");
-  if (PAYMENT_UNDO.test(rest)) return payment(paid ? "unpaid" : "unrefund");
+  const loss = emoji === LOSS_EMOJI;
+  if (!rest) return payment(loss ? "invalid-loss" : paid ? "paid" : "refund");
+  if (PAYMENT_UNDO.test(rest)) return payment(loss ? "unloss" : paid ? "unpaid" : "unrefund");
+  if (emoji === PAYMENT_EMOJI.refund) {
+    const legacy = legacyChoice.exec(rest);
+    if (legacy) return { ...payment("refund"), refundKind: legacy[1], token: legacy[2] };
+    const choice = refundChoice.exec(rest);
+    if (choice) {
+      const token = BigInt(choice[2]).toString(16);
+      if (token.length > 16) return payment("invalid-refund");
+      return { ...payment("refund"), refundKind: choice[1] === CART ? "goods" : "advance", token: token.padStart(16, "0") };
+    }
+    if (/^(?:[🛒💳][\uFE0E\uFE0F]?\s*\d*|[a-z]+\s+#[a-f0-9]*)$/iu.test(rest)) return payment("invalid-refund");
+  }
   const text = normalizeDigits(rest);
   if (!/\p{N}/u.test(text) || !PAYMENT_INPUT.test(text)) return null;
   if (paid) return payment("invalid-paid");
   const match = REFUND_AMOUNT.exec(text);
   const amount = match && Number(match[1].replace(/\D/g, ""));
-  return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
+  const action = loss ? "loss" : "refund";
+  return Number.isSafeInteger(amount) && amount > 0 ? payment(action, amount) : payment("invalid-" + action);
 }
 
 function parseCommand(text) {
@@ -158,13 +174,13 @@ function parseCommand(text) {
   const trimmed = text.trim();
   if (/[\r\n\u2028\u2029]/.test(trimmed)) return null;
   const emoji = [
-    REMOVE_CLIENT, RESTORE, CART, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
+    REMOVE_CLIENT, RESTORE, CART, REMOVE_SUPPLIER, LOSS_EMOJI, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
   ].find((candidate) => trimmed.startsWith(candidate));
   if (!emoji) return null;
   const suffix = trimmed.slice(emoji.length).replace(VARIATION_SELECTOR, "");
   const rest = suffix.trimStart();
 
-  if (Object.values(PAYMENT_EMOJI).includes(emoji)) return parsePayment(emoji, rest);
+  if (emoji === LOSS_EMOJI || Object.values(PAYMENT_EMOJI).includes(emoji)) return parsePayment(emoji, rest);
   if (emoji in STATUS_BY_EMOJI) {
     const status = STATUS_BY_EMOJI[emoji];
     if (rest && !(status === STATUS.confirmed && /^\p{Emoji_Modifier}$/u.test(suffix))) {
@@ -205,6 +221,10 @@ const classifyComment = (text) => {
   if (command?.type === "tracking") return { command, masked: true };
   if (typeof text !== "string" || command?.type === "status") return { command };
   const digits = normalizeDigits(text);
+  if (command?.refundKind) return { command, masked: true };
+  const privateChoice = /💸[\uFE0E\uFE0F]?\s*(?:[💳🛒]|(?:goods|advance)\b|\w*\s*#|[a-f0-9]{12,})|#[a-f0-9]{12,}/iu.test(digits);
+  const privateLoss = digits.trimStart().startsWith(LOSS_EMOJI) &&
+    (digits.replace(/\D/g, "").length >= 9 || /[a-f0-9]{12,}/i.test(digits));
   if (command?.type === "items" && command.kind !== "add" && command.lines.length && !/\d{3}/.test(digits)) {
     return { command };
   }
@@ -212,11 +232,15 @@ const classifyComment = (text) => {
     command.lines.some(({ compositeId }) => compositeId && containsTrackingData(compositeId, true));
   const cart = digits.trimStart().startsWith(CART);
   const privateCart = cart && !command?.lines?.length && hasPrivateCartOperand(digits);
-  if (!privateProduct && !privateCart && !containsTrackingData(digits, Boolean(command))) return { command };
+  if (!privateProduct && !privateCart && !privateChoice && !privateLoss &&
+    !containsTrackingData(digits, Boolean(command))) return { command };
   if (command?.type === "items") {
     const rejected = { ...command, lines: [] };
     if (cart && command.lines.length) rejected.needsArticleQuantities = true;
     return { command: rejected, masked: true };
+  }
+  if (command?.action === "loss") {
+    return { command: { ...payment("invalid-loss"), tooLarge: command.amount > MAX_DELIVERY_LOSS }, masked: true };
   }
   if (command?.action === "refund") {
     return { command: { type: "payment", action: "invalid-refund", amount: null }, masked: true };
@@ -227,10 +251,13 @@ const classifyComment = (text) => {
 const parseComment = (text) => classifyComment(text).command;
 
 // Before strict commands these forms were notes or meant a different operation.
-const COMMAND_SYNTAX = 2;
+const COMMAND_SYNTAX = 3;
 const addedSyntax = /🛒|↩|✖|📦[\uFE0E\uFE0F]?\s*[🔁➖🔢🔍▶👍]/u;
-const syntaxAllows = (version, extended) => version === COMMAND_SYNTAX || !extended;
-const eventCommand = (event) => syntaxAllows(event.syntax, event.extended ?? addedSyntax.test(event.described.text))
-  ? event.tracking ?? event.rejection ?? parseComment(event.described.text) : null;
+const financialSyntax = /^\s*(?:↩|💸[\uFE0E\uFE0F]?\s*[💳🛒])/u;
+const requiredSyntax = ({ described, extended, minimum }) =>
+  minimum ?? (financialSyntax.test(described.text) ? 3 : extended || addedSyntax.test(described.text) ? 2 : 1);
+const syntaxAllows = (version, minimum = 1) => (version ?? 1) >= minimum;
+const eventCommand = (event) => syntaxAllows(event.syntax, requiredSyntax(event))
+  ? event.tracking ?? event.refundChoice ?? event.rejection ?? parseComment(event.described.text) : null;
 
-module.exports = { COMMAND_SYNTAX, addedSyntax, classifyComment, eventCommand, parseComment, syntaxAllows, wasItemCancellation };
+module.exports = { COMMAND_SYNTAX, requiredSyntax, classifyComment, eventCommand, parseComment, syntaxAllows, wasItemCancellation };

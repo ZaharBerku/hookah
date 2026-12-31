@@ -6,7 +6,8 @@ const { afterCommit } = require("../database/transaction");
 const { ORDER_SHIPMENT_REVIEW_UID } = require("../order-telegram/content-types");
 const { getPostTables, parseJson } = require("../order-telegram/post-tables");
 const { readOrderTelegramConfig } = require("../order-telegram/settings");
-const { ACTIVE, RECIPIENT_FIELDS, SHIPMENTS, TRACKING, recipientKey, trackingConfig } = require("./store");
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+const { ACTIVE, SHIPMENTS, TRACKING, recipientKey, trackingConfig } = require("./store");
 
 const LEASE_MS = 60_000;
 const MAX_REPAIR_ATTEMPTS = 3;
@@ -167,10 +168,14 @@ const verifiedScope = async (strapi, trx, entry) => {
   return { ...entry.scope, groupId, channelId, threadId, postId: post.id, channelMessageId };
 };
 
-const matchesBinding = async ({ trx, row, orders }, entry) => {
+const shippingOrder = ({ row, orders, orderId }) => ({
+  id: orderId, ...Object.fromEntries(SHIPPING_FIELDS.map((key) => [key, row[orders.columns[key]]])),
+});
+
+const matchesBinding = async (context, entry) => {
+  const { trx, row, orders } = context;
   if (!entry.activeKey || !ACTIVE.includes(row[orders.columns.orderStatus]) || reserved(entry)) return false;
-  const current = Object.fromEntries(RECIPIENT_FIELDS.map((key) => [key, row[orders.columns[key]]]));
-  if (recipientKey(current) !== entry.evidence?.recipientKey) return false;
+  if (recipientKey(shippingOrder(context)) !== entry.evidence?.recipientKey) return false;
   const shipment = await trx(SHIPMENTS).where({ order_id: entry.orderId, slot: entry.slot }).first("ttn");
   return !!shipment && waybillKey(shipment.ttn) === entry.ttnKey;
 };
@@ -325,5 +330,5 @@ const finishReview = async (strapi, job, result = {}) => {
 
 module.exports = {
   binding, canRetryReply, claimReview, dueReviews, finishReview, matchesBinding, readReviews, releaseUnsentReview, reserved, resetReviews,
-  retireReview, reviewForToken, reviewWarning, saveReview, schedule, updateEvidence, verifiedScope, waybillKey,
+  retireReview, reviewForToken, reviewWarning, saveReview, schedule, shippingOrder, updateEvidence, verifiedScope, waybillKey,
 };

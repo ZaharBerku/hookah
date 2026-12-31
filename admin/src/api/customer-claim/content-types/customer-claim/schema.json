@@ -1,0 +1,20 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_claims",
+  "info": { "singularName": "customer-claim", "pluralName": "customer-claims", "displayName": "Customer Claim" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [{ "name": "customer_claims_requested_idx", "columns": ["requested_at"] }],
+  "attributes": {
+    "customerId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "claimId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "phoneRevision": { "type": "integer", "required": true, "private": true },
+    "revision": { "type": "integer", "required": true, "private": true },
+    "requestedAt": { "type": "datetime", "private": true },
+    "lastOrderId": { "type": "integer", "private": true },
+    "candidates": { "type": "json", "private": true }
+  }
+}

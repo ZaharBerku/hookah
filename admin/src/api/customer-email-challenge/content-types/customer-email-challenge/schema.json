@@ -1,0 +1,30 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_email_challenges",
+  "info": {
+    "singularName": "customer-email-challenge",
+    "pluralName": "customer-email-challenges",
+    "displayName": "Customer Email Challenge"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [
+    { "name": "customer_email_challenges_user_id_idx", "columns": ["user_id"] },
+    { "name": "customer_email_challenges_expires_at_idx", "columns": ["expires_at"] }
+  ],
+  "attributes": {
+    "requestId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "slot": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "purpose": { "type": "string", "required": true, "private": true },
+    "email": { "type": "email", "required": true, "private": true },
+    "userId": { "type": "integer", "private": true },
+    "binding": { "type": "string", "private": true },
+    "codeDigest": { "type": "string", "required": true, "private": true },
+    "attempts": { "type": "integer", "required": true, "default": 0, "private": true },
+    "sentAt": { "type": "biginteger", "required": true, "private": true },
+    "expiresAt": { "type": "biginteger", "required": true, "private": true }
+  }
+}

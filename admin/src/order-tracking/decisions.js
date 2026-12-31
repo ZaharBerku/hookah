@@ -1,12 +1,13 @@
 "use strict";
 
 const { runLockedOrder } = require("../api/order/utils/order-stock");
-const { queueOrderReport } = require("../order-report/events");
+const { currentSale } = require("../order-portal/fulfillment");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
-const { activePositions, queueTrackingCheck } = require("./operations");
+const { activePositions, queueTrackingCheck, recordTrackingChange } = require("./operations");
+const { reservedParcel } = require("./packed");
 const { queuePushSync } = require("./push");
 const { SHIPMENTS, invalidatePoll, readTracking, trackingConfig } = require("./store");
-const { matchesBinding, reviewForToken, saveReview, schedule, verifiedScope } = require("./reviews");
+const { matchesBinding, reviewForToken, saveReview, schedule, shippingOrder, verifiedScope } = require("./reviews");
 
 const stale = { outcome: "stale", orderId: null };
 const off = { outcome: "off", orderId: null };
@@ -26,7 +27,8 @@ const decideReview = async (strapi, { token, action, actorId, groupId, channelId
       entry.scope.channelId !== channelId || entry.scope.threadId !== threadId ||
       !await matchesBinding(context, entry) || !await verifiedScope(strapi, trx, entry)) return stale;
     if (trackingConfig(strapi).mode !== "live") return off;
-    const { total, shipments } = await readTracking(trx, orderId);
+    const state = await readTracking(trx, orderId);
+    const { total, shipments } = state;
     const shipment = shipments.find((item) => item.slot === entry.slot);
     if (!shipment || entry.slot > total || !["mismatch", "redirected"].includes(shipment.carrier?.stage) ||
       shipment.carrier.recipientKey !== entry.evidence.recipientKey) return stale;
@@ -38,13 +40,19 @@ const decideReview = async (strapi, { token, action, actorId, groupId, channelId
       changes.evidence = { ...entry.evidence, phase: "approved" };
       queueTrackingCheck(strapi, context, orderId);
     } else {
+      const sale = await currentSale(strapi, context);
+      if (sale?.privateTerms.parcels) {
+        const parcel = await reservedParcel(strapi, context, sale.privateTerms.parcels, shipment.ttn);
+        if (!parcel) return stale;
+        changes.decision.parcel = parcel;
+      }
       const active = activePositions(row, orders.columns);
       const positions = shipment.positions?.filter((n) => active.has(n));
       changes.positions = positions?.length ? positions : null;
       const deleted = await trx(SHIPMENTS).where({ order_id: orderId, slot: entry.slot, ttn: shipment.ttn }).delete();
       if (deleted !== 1) throw new Error("The shipment changed before rejection");
+      await recordTrackingChange(strapi, context, shippingOrder(context), state, { kind: "remove", slot: entry.slot }, at);
       queuePushSync(strapi);
-      if (shipments.some((item) => item.collectedFor)) queueOrderReport(strapi, orderId);
     }
     await saveReview(strapi, trx, { ...changes, ...schedule(outcome) });
     await invalidatePoll(trx, orderId);

@@ -27,7 +27,7 @@ const loadRoute = (carrier = async () => FOUND) => {
     const answer = await carrier();
     return { ok: true, status: 200, json: async () => answer };
   };
-  const { GET } = createLoader({
+  const { GET, POST } = createLoader({
     "next/server": {
       NextResponse: {
         json: (body, init = {}) => ({
@@ -44,7 +44,7 @@ const loadRoute = (carrier = async () => FOUND) => {
   })(resolve(src, ROUTE));
   const ask = (query = "") =>
     GET({ url: `https://shop.test/api/lookup?${query}` });
-  return { ask, client, sent, errors };
+  return { POST, ask, client, sent, errors };
 };
 
 test("a branch is looked up by the carrier's own id", async () => {
@@ -143,4 +143,35 @@ test("one address cannot flood the carrier with lookups", async () => {
   assert.equal(sent.length, 120);
   client.ip = "203.0.113.8";
   assert.equal((await ask()).status, 200);
+});
+
+test("saved carrier refs can be resolved outside URLs and shared caches", async () => {
+  const { POST, sent } = loadRoute();
+  const request = (body) =>
+    new Request("https://shop.test/api/novaposhta", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+  const response = await POST(
+    request({
+      method: "getWarehouses",
+      settlementRef: "city-1",
+      warehouseRef: BRANCH,
+      location: "ru"
+    })
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers["Cache-Control"], /no-store/);
+  assert.equal(sent[0].data.methodProperties.Ref, BRANCH);
+  assert.equal(sent[0].data.methodProperties.SettlementRef, "city-1");
+  assert.equal(sent[0].data.methodProperties.Language, "ru");
+  for (const input of [
+    { method: "create" },
+    { street: "private" },
+    { location: [] },
+    { warehouseRef: "x".repeat(1025) }
+  ])
+    assert.equal((await POST(request(input))).status, 400);
+  assert.equal(sent.length, 1);
 });

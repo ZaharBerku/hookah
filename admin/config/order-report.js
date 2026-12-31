@@ -1,4 +1,5 @@
 module.exports = ({ env }) => ({
+  pricingLayout: env("ORDER_REPORT_PRICING_LAYOUT", ""),
   sheetId: env("ORDER_REPORT_SHEET_ID", ""),
   clientEmail: env("ORDER_REPORT_CLIENT_EMAIL", ""),
   privateKey: env("ORDER_REPORT_PRIVATE_KEY", ""),

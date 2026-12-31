@@ -1231,7 +1231,7 @@ const pending = () => f.db("order_incoming");
 const forMessage = (update) => pending().where({ message_id: update.message.message_id });
 
 // Use the old envelope format on a real, unbound inbox row, independent of today's parser.
-const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking) => {
+const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking, syntax) => {
   await delivered(update);
   const message = update.message ?? update.edited_message;
   const job = () => pending().where({ message_id: message.message_id, update_id: update.update_id });
@@ -1239,7 +1239,7 @@ const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking) => 
   const described = describeMessage(message, GROUP_ID, CHANNEL_ID);
   if (tracking) described.text = "[tracking]";
   const event = { described, channel, thread: message.message_thread_id, updateId: update.update_id,
-    isEdit: Boolean(update.edited_message), tracking };
+    isEdit: Boolean(update.edited_message), tracking, syntax };
   const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")[0];
   const key = hkdfSync("sha256", secret, "", "order-telegram-incoming-v1", 32);
   const iv = randomBytes(12);
@@ -1251,6 +1251,8 @@ const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking) => 
 };
 
 for (const [kind, label, text] of [
+  ["note", "delivery cost", "↩️ 180"], ["note", "delivery reversal", "↩️↩️"],
+  ["note", "refund choice", "💸💳 00000000000000000001"],
   ["note", "cart text", "🛒 ARTICLE"], ["note", "cart caption", "🛒 ARTICLE"],
   ["payment", "payment", "💳↩️"], ["payment", "refund", "💸↩️"],
   ["items", "client removal", "➖ 1 ✖️ 1"], ["items", "supplier removal", "🚫 1 ✖ 1"],
@@ -1263,11 +1265,13 @@ for (const [kind, label, text] of [
     if (label === "cart caption") asCaption(original);
     await enqueueLegacy(flow, original, kind);
     await bind({ offline: true });
+    if (label === "delivery reversal") await f.orders().where({ id: order.id }).update({ delivery_loss: 180 });
     if (kind === "payment") await f.orders().where({ id: order.id }).update({ paid: true, refund: "full" });
     const before = await f.orderRow(order);
     resetOrderTelegramHandler(strapi);
     await recoverIncomingOrders(strapi, order.id);
     assert.deepEqual(await forMessage(original), []);
+    if (label === "refund choice") assert.equal((await readComment(original)).text, "[tracking]");
     assert.deepEqual(await f.orderRow(order), before);
     for (const update of [original, metadataUpdate(original), original]) await delivered(update);
     assert.deepEqual(await f.orderRow(order), before);
@@ -1276,6 +1280,30 @@ for (const [kind, label, text] of [
     assert.deepEqual(client.calls, []);
   });
 }
+
+test("earlier strict captions remain notes while current loss commands recover independently", async () => {
+  const flow = await discussion();
+  const { product, order, bind, say } = flow;
+  const caption = asCaption(say("↩️ 180"));
+  const saved = say("↩️↩️");
+  const cart = say("🛒 " + product.odId);
+  await enqueueLegacy(flow, caption, "note", undefined, 2);
+  await enqueueLegacy(flow, cart, "addition", undefined, 2);
+  await bind({ offline: true });
+  await saveComment(strapi, order.id, describeMessage(saved.message, GROUP_ID, CHANNEL_ID), { syntax: 2 });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal((await f.orderRow(order)).delivery_loss, null);
+  assert.deepEqual(await f.stock(product), [3, 3, 3, 3]);
+  const current = asCaption(say("↩️ 250"));
+  await delivered(current);
+  for (const update of [caption, metadataUpdate(saved), saved, caption]) await delivered(update);
+  assert.equal((await f.orderRow(order)).delivery_loss, 250);
+  assert.deepEqual(answersTo(saved), []);
+  assert.deepEqual(answersTo(caption), []);
+  await delivered(say("↩️↩️"));
+  assert.equal((await f.orderRow(order)).delivery_loss, null);
+});
 
 test("legacy admission of a parcel shortcut cannot resume a paused shipment or replace a pending status", async () => {
   const flow = await discussion();

@@ -281,3 +281,82 @@ test("free notes about payments and refunds are silent regardless of amounts or 
     "💳↩️ потім", "💸 ні\nбудь ласка", "💸 200\n💳",
   ]) assert.equal(parseComment(text), null, text);
 });
+
+test("delivery loss accepts one whole amount or an explicit reversal", () => {
+  const loss = (action, amount = null) => ({ type: "payment", action, amount });
+  for (const text of ["↩️ 180", "↩️180 грн", "↩ 180", "↩︎ 180", "↩️ 1️⃣8️⃣0️⃣"]) {
+    assert.deepEqual(parseComment(text), loss("loss", 180), text);
+  }
+  assert.deepEqual(parseComment("↩️ 1 500 ₴"), loss("loss", 1500));
+  assert.deepEqual(parseComment("↩️ 10 000 гривень"), loss("loss", 10000));
+  assert.deepEqual(parseComment("↩1"), loss("loss", 1));
+  for (const text of ["↩️↩️", "↩︎ ↩", "↩ ↩︎", "↩️ ні", "↩️ Ні"]) {
+    assert.deepEqual(parseComment(text), loss("unloss"), text);
+  }
+  for (const text of ["↩️", "↩️ 180.", "↩️ 180.50", "↩️ 0", "↩️ 180 грн + 70", "↩️ ні 180",
+    "↩️ -180", "↩️ 99999999999999999999"]) {
+    assert.deepEqual(parseComment(text), loss("invalid-loss"), text);
+  }
+});
+
+test("delivery loss notes cannot overwrite or clear an amount", () => {
+  for (const text of [
+    "↩️ 180 грн не забрав посилку", "↩️ 180 гривень, відмова на відділенні", "↩️ Ні, забрав", "↩️ не забрав",
+    "↩️ 180 не забрав", "↩️ 180 грн за 2 посилки", "↩️ 2 посилки", "↩️ ніж 180", "не забрав ↩️ 180",
+    "↪️ 180", "↩️ 180 грн ще не витратили", "↩️ 180 💳", "↩️↩️ потім", "↩️ 180\n💸",
+  ]) assert.equal(parseComment(text), null, text);
+});
+
+test("delivery loss rejects sensitive operands without storing their digits", () => {
+  for (const value of ["20451623784535", "0501234567", "+38 (050) 123-45-67", "000000000000123",
+    "0000000001", "0a123456789b", "00ab54eefbeeeefe", "20.4516.2378.4535", "380501234567 грн ще не сплачено"]) {
+    const parsed = classifyComment("↩️ " + value);
+    assert.equal(parsed.masked, true, value);
+    assert.ok(!parsed.command || parsed.command.action === "invalid-loss");
+    assert.doesNotMatch(JSON.stringify(parsed), /\d{3}/);
+  }
+});
+
+test("refund choices use the complete unsigned identifier, including leading zeroes", () => {
+  const { PAYMENT_REPLIES } = require("../src/order-telegram/texts.js");
+  for (const [token, digits] of [["0000000000000000", "00000000000000000000"],
+    ["000000000000000a", "00000000000000000010"], ["ffffffffffffffff", "18446744073709551615"]]) {
+    const prompt = PAYMENT_REPLIES.chooseRefund({ token, amountKop: 18000, dueKop: 42000 });
+    const commands = prompt.split("\n").filter((line) => line.startsWith("💸"));
+    assert.deepEqual(commands, ["💸🛒 " + digits, "💸💳 " + digits]);
+    for (const [i, refundKind] of ["goods", "advance"].entries()) {
+      for (const text of [commands[i], "💸 " + refundKind + " #" + token]) {
+        assert.deepEqual(classifyComment(text), { masked: true, command: {
+          type: "payment", action: "refund", amount: null, refundKind, token,
+        } });
+      }
+    }
+  }
+});
+
+test("malformed refund choices never fall through to a full refund, amount or item", () => {
+  for (const text of ["💸🛒", "💸💳", "💸🛒 0000000000000000001", "💸💳 000000000000000000001",
+    "💸🛒 18446744073709551616", "💸💳 450", "💸 goods #ffffaaaa0000000", "💸 advance #ABCDABCDABCDABCD",
+    "💸 other #abcdabcdabcdabcd", "💸💳00000000000000000001"]) {
+    const { command } = classifyComment(text);
+    assert.ok(!command || command.action === "invalid-refund", text);
+  }
+  for (const text of ["💸🛒 00000000000000000001 note", "💸 goods #aa112233445566ff later",
+    "💸 advance #0123456789abcdef\n💳", "💸 other #aa112233445566ff", "💸🛒 0000-0000-0000-0000-001",
+    "💸 advance #ABCDEF0123456789", "💸 abcdefabcdefabcd", "💸💳 18446744073709551616"]) {
+    const { command, masked } = classifyComment(text);
+    assert.equal(masked, true, text);
+    assert.ok(!command || command.action === "invalid-refund", text);
+    if (/note|later|\n/.test(text)) assert.equal(command, null);
+  }
+});
+
+test("an older inbox cannot turn an arrow or refund choice note into a payment", () => {
+  const { eventCommand } = require("../src/order-telegram/commands.js");
+  for (const syntax of [undefined, 2]) {
+    for (const text of ["↩️ 180", "↩️↩️", "💸🛒 00000000000000000010", "💸💳 00000000000000000010"]) {
+      assert.equal(eventCommand({ syntax, described: { text }, extended: text.includes("↩") }), null);
+    }
+  }
+  assert.equal(eventCommand({ syntax: 2, described: { text: "💳↩️" }, extended: true }).action, "unpaid");
+});

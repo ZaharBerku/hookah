@@ -627,6 +627,75 @@ test("an accepted order refreshes its products from the CMS publication in the b
 
 const ORDER_PUBLICATIONS_PATH = "/api/storefront/order-publications";
 
+test("a protected checkout refreshes the receipt product even without a notification", async () => {
+  const { NextRequest } = await import("next/server.js");
+  const item = {
+    item_id: "443-cola",
+    item_name: "Cola",
+    quantity: 1,
+    price: 100
+  };
+  const asked = [];
+  const world = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) => {
+      if (!String(input).endsWith(ORDER_PUBLICATIONS_PATH))
+        return wrapped(input, init);
+      asked.push(JSON.parse(init.body));
+      const { epoch, revision } = world.catalog.get();
+      return Response.json({ epoch, revision });
+    }
+  });
+  const load = createLoader({
+    "@/lib/strapi": {
+      orderPortalEnabled: () => true,
+      strapiOrderPortal: async () =>
+        Response.json({
+          ok: true,
+          status: "Processing",
+          revision: 1,
+          replayed: false,
+          ref: "R".repeat(43),
+          receipt: {
+            transaction_id: "9",
+            value: 100,
+            currency: "UAH",
+            items: [item]
+          }
+        })
+    }
+  });
+  const { submitCheckout } = load(join(src, "lib/checkoutV2.ts"));
+  const request = new NextRequest("https://shop.test/api/sendOrder", {
+    method: "POST",
+    headers: {
+      origin: "https://shop.test",
+      "content-type": "application/json",
+      "x-customer-action": "1",
+      cookie: "__Host-order=" + "G".repeat(43)
+    }
+  });
+  const response = await world.run(() =>
+    submitCheckout(
+      request,
+      {
+        version: 2,
+        contactMode: "call",
+        expectedTotal: 100,
+        items: [{ compositeId: item.item_id, quantity: 1 }],
+        idempotencyKey: "v2." + "K".repeat(43)
+      },
+      "127.0.0.1",
+      { onOrderAccepted: world.publishAfterOrder }
+    )
+  );
+  assert.equal(response.status, 200);
+  await world.waited[0];
+  assert.deepEqual(asked, [{ order: 9 }]);
+  assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
+  assert.deepEqual(world.publications, []);
+});
+
 test("the storefront that took an order confirms the revision the CMS gives for that order, never publishing", async () => {
   const logged = [];
   console.error = (...args) => logged.push(args);

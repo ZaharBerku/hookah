@@ -22,9 +22,14 @@ const PAYMENT_SET = {
   unrefund: "Без повернення",
 };
 
+const LOSS_SET = { loss: "Доставка назад", unloss: "Без доставки назад" };
+
 const ADMIN_PANEL = "адмінка";
 const PACKING = "Пакування";
-const PRICE_LABELS = { price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
+const PRICE_LABELS = {
+  agreed: "Погоджено", goods: "Товари",
+  packing: PACKING, pendingPacking: "Пакування уточнюється, враховано", reservedGoods: "Зарезервовані товари", payable: "До сплати",
+  price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Kyiv",
@@ -40,4 +45,6 @@ function formatTime(at) {
   return `${parts.day}.${parts.month} ${parts.hour}:${parts.minute}`;
 }
 
-module.exports = { STATUS, REASON_HEADER, ACTION_LABELS, PAYMENT_SET, ADMIN_PANEL, PACKING, PRICE_LABELS, formatTime };
+module.exports = {
+  STATUS, REASON_HEADER, ACTION_LABELS, PAYMENT_SET, LOSS_SET, ADMIN_PANEL, PACKING, PRICE_LABELS, formatTime,
+};

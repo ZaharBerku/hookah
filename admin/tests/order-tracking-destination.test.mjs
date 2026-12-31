@@ -33,6 +33,28 @@ const approve = ({ shipment, review }) => {
   return { shipment, review: { ...review, phase: "approved" } };
 };
 
+test("delivery evidence checks the actual recipient in both stored formats and hides both contacts", () => {
+  const actual = { name: "Олена", lastName: "Коваль", phone: "380670000111" };
+  const fresh = { PhoneRecipient: actual.phone, RecipientFullName: "Коваль Олена" };
+  const current = { ...order, otherRecipient: actual };
+  const actualKey = recipientKey(current);
+  assert.notEqual(actualKey, key);
+  assert.equal(actualKey, recipientKey({ ...current, name: "Buyer", phoneNumber: "380679990001" }));
+  for (const otherRecipient of [actual, JSON.stringify(actual)]) {
+    const recipient = { ...order, otherRecipient };
+    assert.equal(recipientKey(recipient), actualKey);
+    assert.equal(provenReceipt(poll(initial, fresh, recipient).shipment, actualKey), true);
+    assert.equal(poll(initial, {}, recipient).review.phase, "identity");
+    const pending = poll(initial, { ...fresh, ...changed }, recipient);
+    assert.equal(pending.review.phase, "pending");
+    assert.equal(poll(approve(pending), { ...fresh, ...changed, PhoneRecipient: order.phoneNumber }, recipient).review.phase, "identity");
+    assert.equal(poll(approve(pending), { ...fresh, ...changed, RecipientFullName: "Іван Петренко" }, recipient).review.phase, "identity");
+    const redacted = destinationChecks({ ...recipient, address: order.lastName }, { ...hidden, CityRecipient: actual.name });
+    assert.equal(redacted.original.city, null);
+    assert.equal(redacted.destination.city, null);
+  }
+});
+
 test("a hidden recipient and a new branch wait for the exact approved destination", () => {
   const pending = poll(initial, hidden);
   assert.equal(pending.review?.phase, "pending");

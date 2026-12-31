@@ -10,6 +10,7 @@ const {
   isStockReserved,
 } = require("../api/order/utils/order-stock");
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
+const { PROPOSAL } = require("../customer-account/types");
 const { STATUS, REFUND } = require("../order-telegram/texts");
 const { TRACKING, SHIPMENTS } = require("../order-tracking/store");
 
@@ -34,6 +35,7 @@ const ORDER_REASON = {
   statusUnknown: "status-unknown",
   linesInvalid: "lines-invalid",
   noLines: "no-lines",
+  packingPending: "packing-pending",
   changed: "changed",
   confirmationUndated: "confirmation-undated",
 };
@@ -96,6 +98,8 @@ const readSelection = (selection) => {
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
+    "documentId",
+    "revision",
     "orderStatus",
     "statusChangedAt",
     "refund",
@@ -105,7 +109,20 @@ const getOrderTable = (strapi) =>
     "updatedAt",
   ]);
 
-const selectFacts = (db, orders, withItems) => {
+const pendingCompositionRevision = (strapi, db, orders) => {
+  const proposals = getTable(strapi, PROPOSAL, ["orderDocumentId", "revision", "state", "payload"]);
+  const { columns } = proposals;
+  return tableOf(db, proposals)
+    .select(columns.revision)
+    .whereColumn(columns.orderDocumentId, `${orders.name}.${orders.columns.documentId}`)
+    .whereColumn(columns.revision, `${orders.name}.${orders.columns.revision}`)
+    .where(columns.state, "pending")
+    .whereIn(db.raw("?? #>> '{command,kind}'", [columns.payload]), ["add", "remove", "restore"])
+    .limit(1)
+    .as("pending_composition_revision");
+};
+
+const selectFacts = (strapi, db, orders, withItems) => {
   const { columns } = orders;
   const query = tableOf(db, orders).select(
     "id",
@@ -117,6 +134,7 @@ const selectFacts = (db, orders, withItems) => {
     db.raw("to_char(??, ?) as updated_stamp", [columns.updatedAt, STAMP_FORMAT]),
     db.raw("md5(??::text) as items_hash", [columns.order]),
     db.raw("md5(??::text) as original_hash", [columns.originalItems]),
+    pendingCompositionRevision(strapi, db, orders),
     db.raw("exists (select 1 from ?? where ??.order_id = ??.id) as has_shipment", [
       SHIPMENTS,
       SHIPMENTS,
@@ -142,6 +160,7 @@ const revisionOf = (row, { columns }) =>
         row[columns.stockReserved],
         row.items_hash,
         row.original_hash,
+        row.pending_composition_revision,
         row.has_shipment === true,
         row.tracking_version,
       ])
@@ -150,7 +169,7 @@ const revisionOf = (row, { columns }) =>
 
 const readRevisions = async (strapi, db, orderIds) => {
   const orders = getOrderTable(strapi);
-  const rows = await selectFacts(db, orders, false).whereIn("id", orderIds);
+  const rows = await selectFacts(strapi, db, orders, false).whereIn("id", orderIds);
   return new Map(rows.map((row) => [row.id, revisionOf(row, orders)]));
 };
 
@@ -227,7 +246,7 @@ const readLines = (row, { columns }) => {
     if (isContainer(item.price) || (!atCost && isContainer(item.discount))) return invalid;
     const revenueKop = lineAmountsKop(item).totalKop;
     if (!isKop(revenueKop)) return invalid;
-    // Only the first payment of the lines sold at cost is charged, yet a later one must be readable too.
+    // Only the first packing charge counts, but every stored charge must be readable.
     if (atCost) {
       const packingKop = promo.packingKop;
       if (isContainer(packingKop)) return invalid;
@@ -242,10 +261,14 @@ const readLines = (row, { columns }) => {
     });
   }
   if (!lines.length) return { problem: ORDER_REASON.noLines };
-  // What the buyer paid for packing is charged once for the order and is no revenue of a line.
+  lines.sort((a, b) => a.position - b.position);
+  if (current.some((item) => item.packingPending === true && item.quantity > 0)) {
+    return { lines, problem: ORDER_REASON.packingPending };
+  }
+  // The agreed packing charge applies once to the order, outside line revenue.
   const buyerPackingKop = packingKopOf(current);
   if (!isKop(buyerPackingKop)) return invalid;
-  return { lines: lines.sort((a, b) => a.position - b.position), buyerPackingKop };
+  return { lines, buyerPackingKop };
 };
 
 const decide = (row, { columns }, problem) => {
@@ -273,6 +296,7 @@ const toOrder = (row, orders) => {
     statusChangedAt: changedAt ? new Date(changedAt).toISOString() : null,
     disposition,
     reason,
+    ...(row.pending_composition_revision != null && { compositionPending: true }),
     reserved: isStockReserved(row, orders),
     lines: disposition === DISPOSITION.skip ? [] : lines,
     buyerPackingKop: disposition === DISPOSITION.skip ? null : buyerPackingKop,
@@ -324,7 +348,7 @@ const loadToday = async (strapi, trx, cursor, now) => {
   const { day, starts_at: startsAt, ends_at: endsAt } = await readKyivDay(trx, now);
   if (cursor && cursor.day !== day) throw new SelectionError("cursor-expired");
   // The bounds travel through the driver like the values Strapi stores in this column.
-  const query = selectFacts(trx, orders, true)
+  const query = selectFacts(strapi, trx, orders, true)
     .where(columns.orderStatus, STATUS.confirmed)
     .where(columns.statusChangedAt, ">=", startsAt)
     .where(columns.statusChangedAt, "<", endsAt)
@@ -369,7 +393,7 @@ const loadUndated = async (strapi, trx, cursor) => {
 
 const loadOne = async (strapi, trx, orderId) => {
   const orders = getOrderTable(strapi);
-  const row = await selectFacts(trx, orders, true).where("id", orderId).first();
+  const row = await selectFacts(strapi, trx, orders, true).where("id", orderId).first();
   return {
     orders: [row ? toOrder(row, orders) : missingOrder(orderId)],
     undatedCount: null,

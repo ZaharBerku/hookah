@@ -47,6 +47,7 @@ const openTab = ({
   persistenceFails = false,
   sessionStarted,
   realSdk = false,
+  disk,
   recorderFails = false
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
@@ -86,7 +87,10 @@ const openTab = ({
   };
   const storage = {
     getItem: (key) => shared.data.get(key) ?? null,
-    setItem: (key, value) => change(key, String(value)),
+    setItem: (key, value) => {
+      disk?.writes.push(value);
+      change(key, String(value));
+    },
     removeItem: (key) => change(key, null)
   };
   Object.defineProperty(win, "localStorage", {
@@ -101,7 +105,7 @@ const openTab = ({
   const session = {};
   const historyConfig = [];
   const imports = [];
-  const recordings = { started: 0 };
+  const recordings = { started: 0, active: false };
   const posthogFailures = { count: posthogFailCount };
   const context = createContext({
     ...(ssr ? {} : { window: win, document }),
@@ -118,13 +122,14 @@ const openTab = ({
   const load = createLoader(
     {
       react: { ...react, useEffect: (effect) => effects.push(effect) },
+      "next/navigation": { usePathname: () => win.location.pathname },
       "next/script": (props) => {
         scripts.push(props);
         return null;
       },
       get "posthog-js"() {
         imports.push("posthog-js");
-        if (realSdk) return loadPostHogSdk(win, document, posthog);
+        if (realSdk) return loadPostHogSdk(win, document, posthog, disk);
         if (importFails && imports.length === 1)
           throw new Error("Chunk failed");
         return {
@@ -146,8 +151,12 @@ const openTab = ({
               Object.assign(registered, structuredClone(props)),
             sessionPersistence: {
               register: (props) =>
-                Object.assign(session, structuredClone(props))
+                Object.assign(session, structuredClone(props)),
+              register_once: (props) => {
+                for (const key in props) registered[key] ??= props[key];
+              }
             },
+            onSessionId: (changed) => changed("current"),
             register_for_session: (props) =>
               Object.assign(session, structuredClone(props)),
             sessionManager: {
@@ -159,17 +168,23 @@ const openTab = ({
             set_config: (config) => historyConfig.push(structuredClone(config)),
             capture: (event, properties, options) => {
               if (event === "$pageview") properties.title = document.title;
-              posthog.inits.at(-1).config.before_send?.({ event, properties });
+              const { before_send: beforeSend } = posthog.inits.at(-1).config;
+              const sent = beforeSend({ event, properties });
+              if (!sent) return;
               posthog.captured.push([
                 event,
-                structuredClone(properties),
+                structuredClone(sent.properties),
                 options?.timestamp,
                 options?.skip_client_rate_limiting
               ]);
             },
             startSessionRecording: () => {
               recordings.started++;
+              recordings.active = true;
               if (recorderFails) throw new Error("recorder failed");
+            },
+            stopSessionRecording: () => {
+              recordings.active = false;
             }
           }
         };
@@ -1117,10 +1132,35 @@ test("companion list events also reach PostHog when asked, other part lists stay
   assert.equal(tab.events("view_item_list").length, 2);
 });
 
-function loadPostHogSdk(win, document, result) {
+/** What a browser keeps for the SDK between two pages, with every value that was ever written. */
+const openDisk = () => ({ cookies: new Map(), session: new Map(), writes: [] });
+
+function connectDisk(win, document, { cookies, session, writes }) {
+  Object.defineProperty(document, "cookie", {
+    get: () => [...cookies].map((pair) => pair.join("=")).join("; "),
+    set(text) {
+      writes.push(text);
+      const [name, value] = text.split(";")[0].split(/=(.*)/);
+      const expires = text.match(/expires=([^;]+)/i)?.[1];
+      if (expires && Date.parse(expires) <= Date.now()) cookies.delete(name);
+      else cookies.set(name, value);
+    }
+  });
+  win.sessionStorage = {
+    getItem: (key) => session.get(key) ?? null,
+    setItem: (key, value) => {
+      writes.push(value);
+      session.set(key, String(value));
+    },
+    removeItem: (key) => session.delete(key)
+  };
+}
+
+function loadPostHogSdk(win, document, result, disk) {
   Object.defineProperty(document, "URL", { get: () => win.location.href });
+  if (disk) connectDisk(win, document, disk);
+  else document.cookie = "";
   Object.assign(document, {
-    cookie: "",
     documentElement: {},
     body: {},
     location: win.location,
@@ -1129,12 +1169,19 @@ function loadPostHogSdk(win, document, result) {
   });
   const navigator = { userAgent: "Mozilla/5.0 Chrome/130.0", language: "en" };
   const idle = () => 0;
+  const timers = disk
+    ? { setTimeout, clearTimeout, setInterval, clearInterval }
+    : {
+        setTimeout: idle,
+        clearTimeout: idle,
+        setInterval: idle,
+        clearInterval: idle
+      };
   Object.assign(win, {
     document,
     navigator,
     screen: { width: 390, height: 844 },
-    setTimeout: idle,
-    setInterval: idle
+    ...timers
   });
   const exports = {};
   const sandbox = createContext({
@@ -1153,10 +1200,7 @@ function loadPostHogSdk(win, document, result) {
     crypto: globalThis.crypto,
     TextEncoder,
     exports,
-    setTimeout: idle,
-    clearTimeout: idle,
-    setInterval: idle,
-    clearInterval: idle,
+    ...timers,
     fetch: async () => ({ ok: true, status: 200, json: async () => ({}) })
   });
   runInContext(readFileSync(appRequire.resolve("posthog-js"), "utf8"), sandbox);
@@ -1165,7 +1209,7 @@ function loadPostHogSdk(win, document, result) {
   sdk.init = (key, config) =>
     init(key, {
       ...config,
-      persistence: "memory",
+      ...(!disk && { persistence: "memory" }),
       disable_external_dependency_loading: true,
       advanced_disable_flags: true,
       remote_config_refresh_interval_ms: 0,
@@ -1629,4 +1673,400 @@ test("an early interaction can load the SDK while hidden but the landing waits f
     ),
     false
   );
+});
+
+const shop = "https://hookahstore.com.ua";
+const privatePages = [
+  "/uk/account",
+  "/ru/account/profile",
+  "/uk/orders",
+  "/ru/cart/checkout"
+];
+
+test("private pages are never recorded, and public ones only after the private page left the screen", async () => {
+  for (const path of privatePages) {
+    const tab = openTab({ env: posthogEnv });
+    const push = (address) => tab.win.history.pushState({}, "", address);
+    const back = (address) => {
+      tab.win.location.href = shop + address;
+      tab.win.dispatchEvent(new Event("popstate"));
+    };
+    tab.win.location.href = shop + path;
+    await tab.mountPostHog();
+    await tab.interact();
+    assert.equal(tab.recordings.started, 0, path);
+    const send = tab.posthog.inits[0].config.before_send;
+    const click = () =>
+      send({
+        event: "$autocapture",
+        properties: { $current_url: tab.win.location.href, $el_text: "secret" }
+      });
+    for (const leave of [push, back]) {
+      leave("/uk/hookah");
+      assert.equal(tab.recordings.active, false, path);
+      assert.equal(click(), null);
+      await tab.mountPostHog();
+      assert.equal(tab.recordings.active, true, path);
+      assert.ok(click());
+      leave(path + "?step=2");
+      assert.equal(tab.recordings.active, false, path);
+      await tab.mountPostHog();
+      assert.equal(tab.recordings.active, false, path);
+    }
+
+    const early = openTab({ env: posthogEnv });
+    await early.mountPostHog();
+    early.win.history.pushState({}, "", path);
+    await early.interact();
+    assert.equal(early.recordings.started, 0, path);
+
+    const late = openTab({ env: posthogEnv });
+    late.win.location.href = shop + path;
+    await late.mountPostHog();
+    late.win.location.href = shop + "/uk/cart";
+    late.win.dispatchEvent(new Event("popstate"));
+    await late.interact();
+    assert.equal(late.recordings.started, 0, path);
+    await late.mountPostHog();
+    assert.equal(late.recordings.active, true, path);
+  }
+  for (const path of ["/uk/cart", "/uk/hookah/account", "/uk/accounting"]) {
+    const open = openTab({ env: posthogEnv });
+    open.win.location.href = shop + path;
+    await open.mountPostHog();
+    await open.interact();
+    assert.equal(open.recordings.active, true, path);
+  }
+});
+
+test("a recording that starts after a private page has no private address or request of it", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  await tab.interact();
+  const { session_recording: recorder } = tab.posthog.inits[0].config;
+  assert.equal(recorder.recordBody, false);
+  for (const [name, expected] of [
+    ["/uk/account?utm_term=secret&_rsc=1", "/uk/account"],
+    ["/api/novaposhta?findByString=secret", "/api/novaposhta"],
+    ["/api/account/avatar?v=secret", "/api/account/avatar"],
+    ["/uk/hookah?sort=cheap&_rsc=1", "/uk/hookah?sort=cheap&_rsc=1"]
+  ])
+    for (const host of ["", shop])
+      assert.deepEqual(
+        structuredClone(
+          recorder.maskCapturedNetworkRequestFn({
+            name: host + name,
+            duration: 7
+          })
+        ),
+        { name: host + expected, duration: 7 }
+      );
+});
+
+const secretCampaign =
+  "?utm_term=fixture%40example.test&utm_source=secret&gclid=secret&returnTo=%2Fuk";
+
+test("campaign values of a private address never reach the installed SDK's events", async (t) => {
+  for (const path of privatePages)
+    for (const moment of ["before", "after"]) {
+      const tab = openTab({ env: posthogEnv, realSdk: true });
+      tab.win.location.href = shop + path + secretCampaign;
+      await tab.mountPostHog();
+      if (moment === "before") await tab.interact();
+      tab.trackCommerceEvent("purchase", receipt);
+      tab.win.history.pushState({}, "", shop + "/uk/hookah");
+      if (moment === "after") await tab.interact();
+      tab.trackSearch("mint");
+      tab.win.history.pushState({}, "", shop + path + secretCampaign);
+      tab.trackCommerceEvent("purchase", receipt);
+      tab.win.history.pushState({}, "", shop + "/uk");
+      tab.trackSearch("ice");
+      const { captured } = tab.posthog;
+      assert.deepEqual(
+        captured.map(([name]) => name).filter((name) => name[0] !== "$"),
+        ["purchase", "search", "purchase", "search"]
+      );
+      assert.doesNotMatch(
+        JSON.stringify(captured),
+        /secret|fixture|example\.test|returnTo/,
+        path + moment
+      );
+      assert.equal(captured[0][1].$session_entry_url, shop + path);
+      assert.equal(captured.at(-1)[1].utm_source, undefined);
+    }
+  t.mock.timers.enable({ apis: ["Date"], now: 1700000000000 });
+  const tab = openTab({ env: posthogEnv, realSdk: true });
+  tab.win.location.href = shop + "/uk?utm_source=lab";
+  await tab.mountPostHog();
+  await tab.interact();
+  tab.win.history.pushState({}, "", shop + "/uk/account" + secretCampaign);
+  t.mock.timers.tick(31 * 60 * 1000);
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.win.history.pushState({}, "", shop + "/uk/hookah");
+  tab.trackSearch("mint");
+  const { captured } = tab.posthog;
+  const [, search] = captured.at(-1);
+  assert.notEqual(search.$session_id, captured[0][1].$session_id);
+  assert.equal(search.$session_entry_url, shop + "/uk/account");
+  assert.equal(search.utm_source, "lab");
+  assert.doesNotMatch(JSON.stringify(captured), /secret|fixture|returnTo/);
+});
+
+const secrets = /secret|fixture|example\.test|returnTo|orders(?:\/|%2F)\d/;
+const sdkKey = "ph_phc_test_posthog";
+const stored = ({ shared, disk }) => ({
+  local: JSON.parse(shared.data.get(sdkKey)),
+  session: JSON.parse(disk.session.get(sdkKey)),
+  cookie: JSON.parse(decodeURIComponent(disk.cookies.get(sdkKey)))
+});
+
+async function browse(t, { address, referrer, shared = origin() }) {
+  const disk = openDisk();
+  const tab = openTab({ env: posthogEnv, realSdk: true, shared, disk });
+  tab.win.location.href = shop + address;
+  if (referrer) tab.document.referrer = shop + referrer;
+  await tab.mountPostHog();
+  await tab.interact();
+  t.mock.timers.tick(1000);
+  return {
+    ...tab,
+    go: (path) => {
+      tab.win.history.pushState({}, "", shop + path);
+      t.mock.timers.tick(1000);
+    },
+    read: () => stored({ shared, disk }),
+    writes: () => disk.writes.join("\n")
+  };
+}
+
+test("a session renewed on a private page leaves only its clean address in the installed SDK's storage", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  for (const path of privatePages)
+    for (const minutes of [31, 45, 24 * 60]) {
+      const visit = await browse(t, { address: "/uk?utm_source=lab&gclid=ad" });
+      const { sessionId } = visit.read().local.$client_session_props;
+      visit.go(path + secretCampaign);
+      t.mock.timers.tick(minutes * 60 * 1000);
+      visit.trackCommerceEvent("purchase", receipt);
+      t.mock.timers.tick(1000);
+      const renewed = visit.read().local.$client_session_props;
+      assert.notEqual(renewed.sessionId, sessionId);
+      assert.deepEqual(renewed.props, {
+        u: shop + path,
+        r: "https://search.example/"
+      });
+      visit.go("/uk/hookah");
+      visit.trackSearch("mint");
+      t.mock.timers.tick(1000);
+      const [, search] = visit.posthog.captured.at(-1);
+      assert.equal(search.$session_id, renewed.sessionId);
+      assert.equal(search.$session_entry_url, shop + path);
+      assert.deepEqual([search.utm_source, search.gclid], ["lab", "ad"]);
+      const { local, session, cookie } = visit.read();
+      assert.equal(session.utm_source, "lab");
+      for (const kept of [local, cookie])
+        assert.equal(
+          kept.$initial_person_info.u,
+          shop + "/uk?utm_source=lab&gclid=ad"
+        );
+      assert.doesNotMatch(visit.writes(), secrets, path + minutes);
+    }
+});
+
+test("a private entry and a private referrer stay clean in the installed SDK's storage across sessions", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  for (const path of privatePages) {
+    const visit = await browse(t, {
+      address: path + secretCampaign,
+      referrer: "/uk/orders/1842?key=secret"
+    });
+    const entry = { u: shop + path, r: shop + "/uk/orders" };
+    const check = () => {
+      const { local, session, cookie } = visit.read();
+      assert.deepEqual(local.$client_session_props.props, entry);
+      assert.deepEqual(local.$initial_person_info, entry);
+      assert.deepEqual(cookie.$initial_person_info, entry);
+      assert.equal(session.$referrer, entry.r);
+      assert.equal(session.$referring_domain, "hookahstore.com.ua");
+      assert.doesNotMatch(visit.writes(), secrets, path);
+    };
+    check();
+    t.mock.timers.tick(31 * 60 * 1000);
+    visit.trackCommerceEvent("purchase", receipt);
+    t.mock.timers.tick(1000);
+    check();
+    visit.go("/uk/hookah?utm_source=second");
+    visit.trackSearch("mint");
+    t.mock.timers.tick(1000);
+    check();
+    const [, search] = visit.posthog.captured.at(-1);
+    assert.equal(search.utm_source, "second");
+    assert.equal(visit.read().session.utm_source, "second");
+  }
+});
+
+test("private addresses that an earlier visit left in the SDK's storage are cleaned when it starts", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  const props = {
+    u: shop + "/uk/cart/checkout" + secretCampaign,
+    r: shop + "/uk/orders/1842?key=secret"
+  };
+  const shared = origin();
+  shared.data.set(
+    sdkKey,
+    JSON.stringify({
+      distinct_id: "visitor",
+      $sesid: [Date.now(), "earlier", Date.now() - 60_000],
+      $initial_person_info: props,
+      $client_session_props: { sessionId: "earlier", props }
+    })
+  );
+  const visit = await browse(t, { address: "/uk/hookah", shared });
+  const { local } = visit.read();
+  const clean = { u: shop + "/uk/cart/checkout", r: shop + "/uk/orders" };
+  assert.equal(local.distinct_id, "visitor");
+  assert.deepEqual(local.$initial_person_info, clean);
+  assert.deepEqual(local.$client_session_props, {
+    sessionId: "earlier",
+    props: clean
+  });
+});
+
+test("campaigns of public pages stay with the visit and its private pages", async () => {
+  for (const moment of ["before", "after"]) {
+    const tab = openTab({ env: posthogEnv, realSdk: true });
+    tab.win.location.href = shop + "/uk?utm_source=lab&gclid=abc";
+    await tab.mountPostHog();
+    if (moment === "before") await tab.interact();
+    tab.win.history.pushState(
+      {},
+      "",
+      shop + "/uk/cart/checkout" + secretCampaign
+    );
+    if (moment === "after") await tab.interact();
+    tab.trackCommerceEvent("purchase", receipt);
+    const [, sale] = tab.posthog.captured.at(-1);
+    assert.deepEqual([sale.utm_source, sale.gclid], ["lab", "abc"], moment);
+    assert.equal(sale.$session_entry_utm_source, "lab");
+    tab.win.history.pushState({}, "", shop + "/uk/hookah?utm_source=second");
+    tab.trackSearch("mint");
+    const [, search] = tab.posthog.captured.at(-1);
+    assert.deepEqual([search.utm_source, search.gclid], ["second", null]);
+    assert.equal(search.$session_entry_utm_source, "lab");
+  }
+});
+
+test("private pages keep their purchases and views but drop addresses, details and captured elements", async () => {
+  for (const realSdk of [false, true]) {
+    const tab = openTab({ env: posthogEnv, realSdk });
+    tab.document.referrer = shop + "/uk/orders/1842?key=secret";
+    tab.win.location.href =
+      shop + "/uk/account/profile/secret?mail=secret#secret";
+    await tab.mountPostHog();
+    tab.trackCommerceEvent("purchase", receipt);
+    await tab.interact();
+    tab.win.history.pushState({}, "", shop + "/uk/orders/1842?key=secret");
+    tab.trackCommerceEvent("purchase", receipt);
+    tab.win.history.pushState({}, "", shop + "/uk");
+    tab.trackSearch("mint");
+    const names = tab.posthog.captured.map(([name]) => name);
+    assert.deepEqual(
+      names.filter((name) => name !== "$pageview"),
+      ["purchase", "purchase", "search"]
+    );
+    const sent = JSON.stringify([
+      tab.posthog.captured,
+      tab.registered,
+      tab.sessionProps
+    ]);
+    assert.doesNotMatch(sent, /secret|1842/);
+    assert.equal(
+      tab.posthog.captured[0][1].$current_url,
+      shop + "/uk/account/profile"
+    );
+  }
+  const tab = openTab({ env: posthogEnv });
+  tab.win.location.href = shop + "/uk/cart/checkout";
+  await tab.mountPostHog();
+  await tab.interact();
+  const send = tab.posthog.inits[0].config.before_send;
+  const captured = (event, url) =>
+    send({ event, properties: { $current_url: url, $el_text: "secret" } });
+  for (const event of [
+    "$autocapture",
+    "$rageclick",
+    "$$heatmap",
+    "$web_vitals"
+  ])
+    assert.equal(captured(event, shop + "/uk/cart/checkout"), null, event);
+  const flushed = { event: "$snapshot", properties: { $snapshot_data: [] } };
+  assert.equal(send(flushed), flushed);
+  tab.win.history.pushState({}, "", "/uk");
+  await tab.mountPostHog();
+  assert.equal(captured("$autocapture", shop + "/uk/account?x=secret"), null);
+  assert.ok(captured("$autocapture", shop + "/uk"));
+  const heatmap = send({
+    event: "$$heatmap",
+    properties: { $heatmap_data: { [shop + "/uk/orders/1842"]: [{ x: 1 }] } }
+  });
+  assert.doesNotMatch(JSON.stringify(heatmap), /1842/);
+  const entry = send({
+    event: "$pageview",
+    properties: {
+      $referrer: shop + "/ru/orders/1842",
+      $prev_pageview_pathname: "/ru/orders/1842",
+      $current_url: shop + "/uk?utm_source=lab"
+    },
+    $set_once: {
+      $initial_current_url: shop + "/uk/account?utm_term=secret",
+      $initial_utm_term: "secret"
+    }
+  });
+  assert.deepEqual(structuredClone(entry), {
+    event: "$pageview",
+    properties: {
+      $referrer: shop + "/ru/orders",
+      $prev_pageview_pathname: "/ru/orders",
+      $current_url: shop + "/uk?utm_source=lab"
+    },
+    $set_once: { $initial_current_url: shop + "/uk/account" }
+  });
+});
+
+test("Google receives a clean address and referrer for private pages before and after its script loads", async () => {
+  const tab = openTab();
+  tab.document.referrer = shop + "/uk/orders/1842?key=secret";
+  tab.win.location.href = shop + "/uk/account?mail=secret";
+  tab.mountTag();
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.win.history.pushState({}, "", "/uk/hookah?sort=cheap");
+  await tab.interact();
+  tab.ready();
+  tab.trackSearch("mint");
+  tab.win.history.pushState({}, "", "/uk/orders/1842?key=secret");
+  tab.trackCommerceEvent("purchase", receipt);
+  assert.doesNotMatch(JSON.stringify(tab.calls()), /secret|1842/);
+  assert.deepEqual(
+    tab
+      .events("page_view")
+      .map((view) => [view.page_location, view.page_referrer]),
+    [
+      [shop + "/uk/account", shop + "/uk/orders"],
+      [shop + "/uk/hookah?sort=cheap", shop + "/uk/account"]
+    ]
+  );
+  assert.deepEqual(
+    tab.events("purchase").map((sale) => sale.page_location),
+    [shop + "/uk/account", shop + "/uk/orders"]
+  );
+  assert.equal("page_location" in tab.events("search")[0], false);
 });

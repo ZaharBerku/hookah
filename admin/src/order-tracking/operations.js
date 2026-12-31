@@ -1,5 +1,10 @@
 "use strict";
 
+const { currentSale, dispatchHeld, recordCarrierProgress, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { packingAssignment } = require("./packed");
+const { REPLIES } = require("../order-telegram/texts");
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+
 const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
@@ -11,8 +16,9 @@ const { readOrderTelegramConfig } = require("../order-telegram/settings");
 const { queuePushSync } = require("./push");
 const { refreshTracking } = require("./scheduler");
 const { binding, readReviews, reserved, retireReview, saveReview, schedule, waybillKey } = require("./reviews");
+const { correctReceipt } = require("./collection");
 const {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, COMMANDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { replies } = require("./uk");
 
@@ -158,6 +164,29 @@ const queueTrackingCheck = (strapi, context, orderId) => {
   });
 };
 
+async function recordTrackingChange(strapi, context, order, state, command, at) {
+  const { trx, orderId } = context;
+  const recipient = recipientKey(order);
+  if (["remove", "total", "replace", "verify"].includes(command.kind)) {
+    const shipments = command.kind === "verify"
+      ? state.shipments.map((entry) => entry.slot === command.slot ? { ...entry, confirmedFor: recipient } : entry)
+      : state.shipments;
+    await recordCarrierProgress(strapi, context, { verified: verifiedHandoff(shipments, recipient, at) });
+    if (["remove", "total"].includes(command.kind) && !await trx(SHIPMENTS).where({ order_id: orderId }).first("slot")) {
+      await retireTrackedProposal(strapi, context);
+    }
+  }
+  const mayHaveMoved = ["add", "replace", "remove", "total"].includes(command.kind) && state.version > 0;
+  const edited = command.kind === "positions" &&
+    state.shipments.some(({ slot, collectedFor }) => slot === command.slot && collectedFor === recipient);
+  const corrected = (mayHaveMoved || edited) &&
+    await correctReceipt(strapi, context, order, state.shipments, at);
+  // Commands can clear a receipt, but only a carrier poll can create one.
+  if (corrected || (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live")) {
+    queueOrderReport(strapi, orderId);
+  }
+}
+
 const applyTracking = (strapi, orderId, command, {
   messageId, threadId, groupId, channelId, comment, actor, admin, now, unchecked, matchesPost, mismatch,
 }) =>
@@ -175,7 +204,7 @@ const applyTracking = (strapi, orderId, command, {
 
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", ...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
+      select: ["id", ...SHIPPING_FIELDS, "orderStatus", "statusChangedAt"],
     });
     const recipient = recipientKey(order);
     const state = await readTracking(trx, orderId);
@@ -208,16 +237,28 @@ const applyTracking = (strapi, orderId, command, {
       const positions = reservation.positions.filter((n) => active.has(n));
       if (positions.length) command = { ...command, positions };
     }
+    const assigning = ["add", "replace", "positions", "total"].includes(command.kind);
+    const sale = assigning ? await currentSale(strapi, context) : null;
+    const parcels = sale?.privateTerms.parcels;
+    let assignment;
+    if (parcels) {
+      assignment = await packingAssignment(strapi, context, state, command, parcels);
+      if (!assignment) return reject(replies.packing);
+    }
     if (command.positions) {
       if (matchesPost && !(await matchesPost({
         id: orderId, orderStatus: status, order: row[orders.columns.order], originalItems: row[orders.columns.originalItems],
       }))) return reject(mismatch);
-      const problem = validatePositions(activePositions(row, orders.columns), [...state.shipments, ...state.reservations], command);
+      const problem = !parcels && validatePositions(activePositions(row, orders.columns), [...state.shipments, ...state.reservations], command);
       if (problem) return problem;
       if (state.shipments.some(({ slot, ttn }) => slot === command.slot && ttn === command.ttn)) {
         command = { ...command, kind: "positions" };
       }
     }
+    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context, sale)) {
+      return reject(status === STATUS.shipped ? replies.shippedHold : REPLIES.dispatchHeld);
+    }
+    if (assignment) command = { ...command, positions: assignment.positions };
     const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
@@ -228,6 +269,8 @@ const applyTracking = (strapi, orderId, command, {
     }
     const result = await mutate(strapi, trx, orderId, state, command, recipient, order, origin);
     if (result.outcome === "tracking") {
+      await assignment?.save();
+      await recordTrackingChange(strapi, context, order, state, command, now().getTime());
       if (comment) {
         const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
           where: { id: comment.id },
@@ -238,12 +281,8 @@ const applyTracking = (strapi, orderId, command, {
       queueActiveRefresh(strapi);
       queuePushSync(strapi);
       if (command.kind === "add" || command.kind === "replace") queueTrackingCheck(strapi, context, orderId);
-      // Commands can clear a receipt, but only a carrier poll can create one.
-      if (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live") {
-        queueOrderReport(strapi, orderId);
-      }
     }
     return result;
   });
 
-module.exports = { activePositions, applyTracking, queueTrackingCheck };
+module.exports = { activePositions, applyTracking, queueTrackingCheck, recordTrackingChange };

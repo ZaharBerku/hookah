@@ -158,7 +158,7 @@ const remember = (row, command, pending, dependencies) => {
   if (row.denied) return;
   const { comments, activePositions } = dependencies;
   const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
-  if (saved && !syntaxAllows(saved.commandState?.syntax, command?.extended)) return;
+  if (saved && !syntaxAllows(saved.commandState?.syntax, command?.minimum)) return;
   if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
   if (row.kind === "status") return rememberStatus(saved, command, pending, dependencies);
   if (row.kind === "items" || row.kind === "addition") {

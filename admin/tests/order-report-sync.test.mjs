@@ -465,7 +465,7 @@ test("the sheets grow by columns and rows before anything lands outside the grid
 
   await sync(fake, order);
 
-  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 24 });
+  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 25 });
   assert.deepEqual(fake.gridSize(POSITIONS), { rowCount: 204, columnCount: 13 });
   assert.equal(fake.cell(INCOME, "P3"), order.documentId);
   assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
@@ -533,7 +533,7 @@ test("writes never touch formula or human columns", async () => {
   await sync(sheet, order);
   await f.updateOrder(order, { orderStatus: DONE });
   await sync(sheet, order);
-  const columns = { [INCOME]: /^[ABDEFGHIPSTUVWX]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
+  const columns = { [INCOME]: /^[ABDEFGHIPSTUVWXY]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
   for (const call of sheet.writes()) {
     for (const { range } of call.data) {
       const [, sheet, start, end] = /^'(.+)'!([A-Z]+)\d+:([A-Z]+)\d+$/.exec(range);
@@ -859,16 +859,37 @@ test("an added line gets a stable position row and increases the income total on
   assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
 });
 
-test("layout adds W and X after V and refuses to overwrite another header", async () => {
+test("layout adds W, X and Y after V and refuses to overwrite another header", async () => {
   const fake = createFakeSheet({ grids: { [INCOME]: { columnCount: 22 } } });
   await ensureLayout(fake.client);
-  assert.equal(fake.gridSize(INCOME).columnCount, 24);
+  assert.equal(fake.gridSize(INCOME).columnCount, 25);
   assert.equal(fake.cell(INCOME, "W1"), "Каса за отримані посилки, грн");
   assert.equal(fake.cell(INCOME, "X1"), "Повернено клієнту, грн");
+  assert.equal(fake.cell(INCOME, "Y1"), "Втрати на доставці, грн");
 
   const occupied = createFakeSheet({ grids: { [INCOME]: { columnCount: 23 } } });
   occupied.setCell(INCOME, "W1", "Notes");
   await assert.rejects(ensureLayout(occupied.client), /Доходи!W1/);
+  assert.deepEqual(layoutChanges(occupied), []);
+});
+
+test("layout adds only Y to a sheet that ends at X and leaves a foreign Y header alone", async () => {
+  const live = createFakeSheet({ grids: { [INCOME]: { columnCount: 22 } } });
+  await ensureLayout(live.client);
+  const header = live.rowValues(INCOME, 1).slice(0, 24);
+  const released = createFakeSheet({ grids: { [INCOME]: { columnCount: 24 } } });
+  header.forEach((title, index) => released.setCell(INCOME, `${String.fromCharCode(65 + index)}1`, title));
+  await ensureLayout(released.client);
+  assert.equal(released.gridSize(INCOME).columnCount, 25);
+  assert.deepEqual(released.rowValues(INCOME, 1).slice(0, 24), header);
+  assert.equal(released.cell(INCOME, "Y1"), "Втрати на доставці, грн");
+  const headerWrites = released.writes().flatMap(({ data }) => data.map(({ range }) => range))
+    .filter((range) => range.startsWith("'Доходи'"));
+  assert.deepEqual(headerWrites, ["'Доходи'!Y1:Y1"]);
+
+  const occupied = createFakeSheet({ grids: { [INCOME]: { columnCount: 25 } } });
+  occupied.setCell(INCOME, "Y1", "Notes");
+  await assert.rejects(ensureLayout(occupied.client), /Доходи!Y1/);
   assert.deepEqual(layoutChanges(occupied), []);
 });
 
@@ -1111,4 +1132,30 @@ test("payment marks reach the paid cell and the refunded amount", async () => {
   fake.setCell(INCOME, "I2", "Тест");
   await sync(fake, order);
   assert.equal(fake.cell(INCOME, "I2"), "Тест");
+});
+
+test("the delivery loss reaches its column, stays after a cancellation and leaves with the mark", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder();
+  const mark = (data) => f.orders().where("id", order.id).update(data);
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "Y1"), "Втрати на доставці, грн");
+  assert.equal(fake.cell(INCOME, "Y2"), undefined);
+
+  await mark({ delivery_loss: 180 });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "Y2"), 180);
+  const writes = fake.writes().length;
+  assert.equal((await sync(fake, order)).income, "unchanged");
+  assert.equal(fake.writes().length, writes);
+
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "H2"), "Скасовано");
+  assert.equal(fake.cell(INCOME, "Y2"), 180);
+
+  await mark({ delivery_loss: null });
+  await sync(fake, order);
+  assert.ok(!fake.cell(INCOME, "Y2"));
+  assert.equal((await sync(fake, order)).income, "unchanged");
 });

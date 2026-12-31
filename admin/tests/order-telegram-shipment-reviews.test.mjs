@@ -79,8 +79,9 @@ const row = (ttn, fields = {}) => ({
   PhoneRecipient: "", RecipientFullName: "", ...fields,
 });
 const fetchImpl = async (_, { body }) => {
-  const numbers = JSON.parse(body).methodProperties.Documents.map(({ DocumentNumber }) => DocumentNumber);
-  requests.push({ numbers, locked: strapi.db.inTransaction() });
+  const { Documents } = JSON.parse(body).methodProperties;
+  const numbers = Documents.map(({ DocumentNumber }) => DocumentNumber);
+  requests.push({ numbers, phones: Documents.map(({ Phone }) => Phone), locked: strapi.db.inTransaction() });
   return Response.json({ success: true, data: await carrier(numbers), errors: [], warnings: [] });
 };
 
@@ -192,7 +193,7 @@ test("two admins clicking opposite buttons commit one decision", async () => {
     assert.ok(Buffer.byteLength(callback_data) <= 64);
     assert.match(callback_data, /^(?:yes|no):[a-f0-9]{32}$/);
   }
-  assert.deepEqual(requests, [{ numbers: [flow.ttn], locked: false }]);
+  assert.deepEqual(requests, [{ numbers: [flow.ttn], phones: [phone], locked: false }]);
   await Promise.all([click(flow, "yes", 101), click(flow, "no", 102)]);
   const saved = await current(flow);
   const count = await reviews().where("order_id", flow.id).whereNotNull("decision");
@@ -1072,6 +1073,7 @@ test("free notes, captions and replays leave a pending address decision actionab
   for (const text of [
     "📦 відправлено о 14:30", "✅ ще не отримано", "🚫 1шт", "💳 не оплачено", "📦 ✅",
     "👍", "📦👍", "000000000000123", "📦👍 000000000000123 later",
+    "↩️ 180 грн ще не витратили", "↩️ Ні, забрав", "↩️ 180 💸", "💸💳 00000000000000000001 note",
   ]) {
     const message_id = next();
     const message = { message_id, message_thread_id: flow.thread, chat, date, from: user(101), caption: text, photo: [] };
@@ -1088,6 +1090,76 @@ test("free notes, captions and replays leave a pending address decision actionab
   await click(flow, "yes");
   assert.equal((await current(flow)).decision.action, "yes");
 });
+
+test("delivery costs, payments and refunds can be undone independently while an address is pending", async () => {
+  const flow = await openReviewInDiscussion();
+  const review = await current(flow);
+  const money = async () => {
+    const { delivery_loss, paid, refund, refund_amount } = await f.orderRow(flow);
+    return [delivery_loss, Boolean(paid), refund, refund_amount];
+  };
+  await flow.say("↩️180");
+  await flow.say("💳");
+  await flow.say("💸 30");
+  assert.deepEqual(await money(), [180, true, "partial", 30]);
+  const replies = calls("sendMessage").length;
+  await flow.say("↩️ Ні, забрав");
+  await flow.say("↩️ 150 грн ще не витратили");
+  assert.equal(calls("sendMessage").length, replies);
+  for (const text of ["↩️ 0671234567", "↩️ " + flow.ttn, "↩️ 000000000000123", "↩️ abcd1234abcd"]) {
+    const id = await flow.say(text);
+    const saved = await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { messageId: id } });
+    assert.equal(saved.text, "[tracking]");
+    assert.ok(!JSON.stringify([saved, calls("sendMessage")]).includes(text.slice(3).trim()));
+  }
+  assert.deepEqual(await money(), [180, true, "partial", 30]);
+  await flow.say("💸↩️");
+  assert.deepEqual(await money(), [180, true, null, null]);
+  await flow.say("💳↩️");
+  assert.deepEqual(await money(), [180, false, null, null]);
+  await flow.say("↩️↩️");
+  assert.deepEqual(await money(), [null, false, null, null]);
+  assert.deepEqual(await current(flow), review);
+  await click(flow, "no");
+  assert.equal((await current(flow)).decision.action, "no");
+});
+
+for (const change of ["recipient", "buyer"]) {
+  test("address approval and buyer visibility follow the delivery contact after changing the " + change, async () => {
+    const { readTrackingProgress } = await import("../src/order-tracking/progress.js");
+    const { parcelView } = await import("../src/order-portal/parcels.js");
+    const who = { name: "Олена", lastName: "Іваненко", phone: "+380 67 333 22 11" };
+    const existing = await f.insertOrder({
+      status: PROCESSING, name: "Іван", last_name: "Петренко", phone_number: phone,
+      other_recipient: JSON.stringify(who), created_at: new Date("2026-12-18T09:00:00Z"),
+      address: "Київ", department: "Відділення №1", delivery_type: "warehouse",
+      order: [{ name: "Coal", quantity: 1, price: 100 }],
+    });
+    const fields = { StatusCode: "4", PhoneRecipient: "380673332211", RecipientFullName: "Іваненко Олена" };
+    carrier = ([ttn]) => [row(ttn, fields)];
+    const flow = await openReviewInDiscussion({ existing });
+    const view = async () => (await readTrackingProgress(strapi, [flow.id], at, { project: parcelView })).get(flow.id);
+    assert.deepEqual(requests[0].phones, ["380673332211"]);
+    assert.doesNotMatch(flow.prompt.text, /Петренко|Іван|Олена|38067|38050/iu);
+    assert.equal((await view()).parcels[0].ttn, undefined);
+    await f.orders().where({ id: flow.id }).update(change === "recipient"
+      ? { other_recipient: JSON.stringify({ ...who, lastName: "Бондар" }) } : { phone_number: "380500000111" });
+    await click(flow, "yes");
+    if (change === "recipient") {
+      assert.equal((await current(flow)).decision, null);
+      assert.equal(requests.length, 1);
+      assert.equal((await view()).parcels[0].ttn, undefined);
+      return;
+    }
+    await waitFor(async () => (await view()).parcels[0].ttn === flow.ttn, "fresh accepted parcel");
+    assert.equal(await f.statusOf(flow), SHIPPED);
+    Object.assign(fields, { StatusCode: "9", RecipientDateTime: "20.12.2026 12:00:00", PhoneRecipient: phone });
+    await refreshTracking(strapi, flow.id);
+    assert.equal((await readTracking(f.db, flow.id)).shipments[0].collectedFor, null);
+    assert.equal(await f.statusOf(flow), SHIPPED);
+    assert.equal((await view()).parcels[0].ttn, undefined);
+  });
+}
 
 test("manual status keeps stock and reporting intact and fences an older poll during address review", async (t) => {
   const product = await f.createProduct({ name: "Coal", stock: 4 });

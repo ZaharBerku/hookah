@@ -10,9 +10,14 @@ const {
 const { stockChangeOfProducts } = require("../../../storefront/catalog-state");
 const { deliverStorefront } = require("../../../storefront/refresh");
 
-const { ORDER_UID, STATUS } = require("./order-domain");
-const { RECIPIENT_FIELDS } = require("../../../order-tracking/store");
-const { statusIntent } = require("./order-status");
+const { ORDER_UID, STATUS, isDispatched } = require("./order-domain");
+const { currentSale, dispatchHeld } = require("../../../order-portal/fulfillment");
+const { restorationProblems } = require("../../../order-portal/pricing");
+const { statusIntent, statusActor } = require("./order-status");
+const { missingStock, clearMissingStock } = require("../../../order-portal/changes");
+const { recordEdit, contactFields } = require("../../../order-portal/events");
+const { SHIPPING_FIELDS } = require("../../../order-portal/recipient");
+const { recipientKey } = require("../../../order-tracking/store");
 const { getTable, tableOf } = require("./order-tables");
 const {
   PRODUCT_UID, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
@@ -37,16 +42,20 @@ const getProductTable = (strapi) =>
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
-    ...RECIPIENT_FIELDS,
     "documentId",
+    ...SHIPPING_FIELDS, "checkoutVersion", "revision", "contentRevision", "checkedRevision", "checkedAt", "checkedBy",
     "orderStatus",
     "statusChangedAt",
     "statusChangedBy",
     "statusCommentId",
     "cancelReason",
+    "paymentMethod",
     "paid",
     "refund",
     "refundAmount",
+    "deliveryLoss",
+    "deliveryLossChangedAt",
+    "deliveryLossMessageId",
     "order",
     "stockReserved",
     "originalItems",
@@ -298,6 +307,7 @@ const isStockReserved = (row, orders) => {
 };
 
 const moveStock = async (
+  strapi,
   trx,
   products,
   row,
@@ -310,10 +320,17 @@ const moveStock = async (
   }
   const { items, complete } = readStockItems(row[orders.columns.order]);
   if (!shouldHold) {
+    if (row[orders.columns.checkoutVersion] === 2 && items.length) {
+      const missing = await missingStock(strapi, row[orders.columns.documentId]);
+      for (const { compositeId, quantity } of missing) {
+        const item = items.find((entry) => entry.compositeId === compositeId);
+        if (item) item.quantity = Math.max(0, item.quantity - quantity);
+      }
+    }
     const { unreleased, moved } = await releaseInTransaction(
       trx,
       products,
-      items,
+      items.filter((item) => item.quantity > 0),
       limitLockWait
     );
     return { shortages: [], unreleased, moved };
@@ -332,6 +349,9 @@ const moveStock = async (
     limitLockWait,
     hasTerms
   );
+  if (!shortages.length && row[orders.columns.checkoutVersion] === 2) {
+    await clearMissingStock(strapi, row[orders.columns.documentId]);
+  }
   return { shortages, unreleased: [], moved };
 };
 
@@ -366,13 +386,13 @@ const runLockedOrder = (strapi, orderId, action, shortageMessage) =>
   runWithStockLocks(strapi, async (context) => {
     const orders = getOrderTable(strapi);
     const row = await lockOrder(context.trx, orders, orderId);
-    return row ? action({ ...context, row, orders, products: getProductTable(strapi) }) : null;
+    return row ? action({ ...context, orderId, row, orders, products: getProductTable(strapi) }) : null;
   }, shortageMessage);
 
 // Hold the confirmed prices until the surrounding order transaction reserves stock.
-const prepareOrderData = (strapi, data) => data.order?.[0]?.promoQuoteId === undefined
+const prepareOrderData = (strapi, data, pricing) => !pricing && data.order?.[0]?.promoQuoteId === undefined
   ? priceOrderData(strapi, data)
-  : runWithStockLocks(strapi, ({ trx }) => priceOrderData(strapi, data, trx));
+  : runWithStockLocks(strapi, ({ trx }) => priceOrderData(strapi, data, trx, pricing));
 
 // The move limited to the listings that show its products; every listing when they cannot be read.
 const stockMoveChange = async (strapi, { products, reason, limitLockWait }) => {
@@ -428,7 +448,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
         return { shortages: [] };
       const movesStock = !isStockReserved(row, orders);
       const { shortages, moved } = await moveStock(
-        trx,
+        strapi, trx,
         products,
         row,
         orders,
@@ -463,6 +483,18 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
+async function verifyReservation(strapi, context, sale) {
+  const lines = parseOrderItems(context.row[context.orders.columns.order]);
+  const active = new Map(sale.quote.lines.map((line) => [line.lineId, line]));
+  const matches = Array.isArray(lines) && lines.length === sale.quote.lines.length && lines.every((line) => {
+    const agreed = active.get(line?.lineId);
+    return agreed && agreed.compositeId === line.compositeId && agreed.quantity === line.quantity && active.delete(line.lineId);
+  });
+  if (!matches || (await restorationProblems(strapi, context, sale, lines, { checkStock: false })).length) {
+    throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
+  }
+}
+
 const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
@@ -470,7 +502,7 @@ const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh)
   const hasItems = data.order !== undefined;
   const hasPromo = data.promocode !== undefined || data.promocodeDiscount !== undefined;
   const hasReason = data.cancelReason !== undefined;
-  const recipientFields = RECIPIENT_FIELDS.filter((field) => data[field] !== undefined);
+  const recipientFields = contactFields.filter((field) => data[field] !== undefined);
   const prepareStatus = statusIntent(strapi, data);
   if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason && !hasPromo && !recipientFields.length)
     return { statusChanged: false };
@@ -484,7 +516,9 @@ const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh)
     orderId,
     async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       const currentStatus = row[orders.columns.orderStatus];
-      const hasTerms = row[orders.columns.promoTerms] != null;
+      const restoring = nextStatus !== undefined && nextStatus !== CANCELLED_STATUS && !isStockReserved(row, orders);
+      const sale = (hasItems || hasPromo || restoring) && await currentSale(strapi, { row, orders });
+      const hasTerms = sale || row[orders.columns.promoTerms] != null;
       if (hasTerms) {
         delete data.promocode;
         delete data.promocodeDiscount;
@@ -521,16 +555,27 @@ const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh)
         if (!Array.isArray(nextItems)) {
           throw invalidOrder("Order items must be a list");
         }
-        if (hasTerms || nextItems.some((item) => item?.promoPricing !== undefined || item?.promoQuoteId !== undefined)) {
+        if (hasTerms || nextItems.some((item) => item?.promoPricing !== undefined || item?.promoQuoteId !== undefined || item?.salePricing !== undefined)) {
           throw invalidOrder("Confirmed promo prices cannot be edited");
         }
         changes[orders.columns.order] = JSON.stringify(nextItems);
       }
+      const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
+      const actor = statusActor(orderId);
+      if (statusChanged && isDispatched(nextStatus) && actor !== "carrier" &&
+          ((row[orders.columns.checkedRevision] != null && contactFields.some((field) =>
+            Object.hasOwn(data, field) && !isDeepStrictEqual(row[orders.columns[field]], data[field]))) ||
+          await dispatchHeld(strapi, { row, orders, completing: nextStatus === STATUS.done }))) {
+        throw new errors.ValidationError("Review this order with a manager before dispatch or completion.", {
+          code: ERROR_CODES.dispatchBlocked,
+        });
+      }
       if (nextStatus !== undefined) {
         const shouldHold = nextStatus !== CANCELLED_STATUS;
         const movesStock = isStockReserved(row, orders) !== shouldHold;
+        if (restoring && sale) await verifyReservation(strapi, { trx, row, orders }, sale);
         const moved = await moveStock(
-          trx,
+          strapi, trx,
           products,
           row,
           orders,
@@ -543,8 +588,13 @@ const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh)
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
       }
-      const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
-      const recipientChanged = recipientFields.some((field) => data[field] !== row[orders.columns[field]]);
+      await recordEdit(strapi, { trx, row, orders }, data, {
+        status: nextStatus, statusChanged, reasonChanged: stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason,
+        itemsChanged: Object.hasOwn(changes, orders.columns.order), actor,
+      });
+      const recipient = Object.fromEntries(SHIPPING_FIELDS.map((field) => [field, row[orders.columns[field]]]));
+      const edited = Object.fromEntries(recipientFields.map((field) => [field, data[field]]));
+      const recipientChanged = recipientFields.length > 0 && recipientKey(recipient) !== recipientKey({ ...recipient, ...edited });
       if (statusChanged || recipientChanged) {
         const next = { orderStatus: nextStatus ?? currentStatus, ...stamp };
         const tracked = await onTrackingChange(trx, orderId, previous, next, recipientChanged);

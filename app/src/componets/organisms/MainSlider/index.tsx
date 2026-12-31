@@ -4,19 +4,29 @@ import { Menu } from "@/componets/molecules";
 import Autoplay from "embla-carousel-autoplay";
 import useEmblaCarousel from "embla-carousel-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { BannerId } from "@/lib/storefrontAnalytics";
 
+import HeroSale from "./HeroSale";
 import HeroSlide from "./HeroSlide";
+import { SWIPE_SALE_ENDS_AT } from "./countdown";
 import { whenPageLoaded } from "./whenPageLoaded";
 
 const SLIDES: {
   bannerId: BannerId;
   href: string;
   image: string;
-  alt: "hookahGift" | "gingerLemonade" | "unltd" | "hookahs";
+  alt: "swipeSale" | "hookahGift" | "gingerLemonade" | "unltd" | "hookahs";
+  saleEndsAt?: number;
 }[] = [
+  {
+    bannerId: "home_swipe_sale",
+    href: "/tobacco/swipe",
+    image: "slide-8",
+    alt: "swipeSale",
+    saleEndsAt: SWIPE_SALE_ENDS_AT
+  },
   {
     bannerId: "home_hookah_gift",
     href: "/hookah/hookah/1461-hookah-x-reverse-black-4583349471",
@@ -50,6 +60,11 @@ const MainSlider = () => {
   ]);
   const [selected, setSelected] = useState(0);
   const [restShown, setRestShown] = useState(false);
+  const [saleEnded, setSaleEnded] = useState(false);
+  const endSale = useCallback(() => setSaleEnded(true), []);
+  const slides = saleEnded
+    ? SLIDES.filter((slide) => !slide.saleEndsAt)
+    : SLIDES;
 
   useEffect(() => {
     if (restShown) return;
@@ -57,15 +72,23 @@ const MainSlider = () => {
   }, [carousel, restShown]);
 
   useEffect(() => {
-    if (restShown) carousel?.plugins().autoplay?.play();
+    if (!carousel || !restShown) return;
+    const play = () => carousel.plugins().autoplay?.play();
+    play();
+    carousel.on("reInit", play);
+    return () => {
+      carousel.off("reInit", play);
+    };
   }, [carousel, restShown]);
 
   useEffect(() => {
     if (!carousel) return;
     const handleSelect = () => setSelected(carousel.selectedScrollSnap());
     carousel.on("select", handleSelect);
+    carousel.on("reInit", handleSelect);
     return () => {
       carousel.off("select", handleSelect);
+      carousel.off("reInit", handleSelect);
     };
   }, [carousel]);
 
@@ -80,7 +103,7 @@ const MainSlider = () => {
 
       <div ref={viewportRef} className="hero-slider">
         <div className="hero-slider__track">
-          {SLIDES.map((slide, index) => (
+          {slides.map((slide, index) => (
             <div key={slide.bannerId} className="hero-slider__slide">
               <div className="hero-slider__frame aspect-[2/1]">
                 <HeroSlide
@@ -91,13 +114,17 @@ const MainSlider = () => {
                   alt={t(slide.alt)}
                   priority={index === 0}
                   deferred={index > 0 && !restShown}
-                />
+                >
+                  {slide.saleEndsAt !== undefined && (
+                    <HeroSale endsAt={slide.saleEndsAt} onEnd={endSale} />
+                  )}
+                </HeroSlide>
               </div>
             </div>
           ))}
         </div>
         <div className="hero-slider__dots">
-          {SLIDES.map((slide, index) => (
+          {slides.map((slide, index) => (
             <button
               key={slide.bannerId}
               type="button"

@@ -45,7 +45,7 @@ const MainSlider = createLoader({
   }
 })(resolve(src, "componets/organisms/MainSlider/index.tsx")).default;
 
-test("the hero renders the HOOKAH gift slide first, then Ginger Lemonade, UNLTD and hookahs, with labelled dots", () => {
+test("the hero renders the Swipe sale slide first, then the HOOKAH gift, Ginger Lemonade, UNLTD and hookahs, with labelled dots", () => {
   const html = renderToStaticMarkup(React.createElement(MainSlider));
   assert.deepEqual(
     [
@@ -54,14 +54,15 @@ test("the hero renders the HOOKAH gift slide first, then Ginger Lemonade, UNLTD 
       )
     ].map((match) => match.slice(1)),
     [
-      ["home_hookah_gift", "true", "false"],
+      ["home_swipe_sale", "true", "false"],
+      ["home_hookah_gift", "false", "true"],
       ["home_ginger_lemonade", "false", "true"],
       ["home_unltd", "false", "true"],
       ["home_hookah", "false", "true"]
     ]
   );
   const dots = html.match(/<button\b[^>]*>/g);
-  assert.equal(dots.length, 4);
+  assert.equal(dots.length, 5);
   dots.forEach((dot, index) => {
     assert.match(dot, /type="button"/);
     assert.ok(dot.includes(`aria-label="Перейти до слайда ${index + 1}"`));
@@ -120,7 +121,9 @@ for (const locale of ["uk", "ru"]) {
     const ginger =
       "/tobacco/swipe/2303-beznikotinova-sumish-swipe-ginger-lemonade-imbirnij-limonad-100-gr";
     const gift = "/hookah/hookah/1461-hookah-x-reverse-black-4583349471";
+    const sale = "/tobacco/swipe";
     const hrefs = [
+      sale,
       gift,
       ginger,
       "/accessory/chasha/hlyniani/unltd",
@@ -132,11 +135,38 @@ for (const locale of ["uk", "ru"]) {
     );
     assert.deepEqual(
       [...html.matchAll(/\/images\/(slide-\d)/g)].map((match) => match[1]),
-      ["slide-7", "slide-7", "slide-7", "slide-7"],
+      ["slide-8", "slide-8", "slide-8", "slide-8"],
       "the server HTML carries only the first slide's images"
     );
     const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
-    for (const name of [hero.gingerLemonade, hero.unltd, hero.hookahs]) {
+    assert.ok(html.includes(`alt="${hero.swipeSale}"`));
+    assert.match(hero.swipeSale, /Swipe.*31.*18\+/);
+    const overlay = html.match(
+      /<span class="hero-sale" aria-hidden="true">.*?<\/span><\/a>/
+    )[0];
+    assert.equal(
+      overlay.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"),
+      `|${[
+        hero.saleEndsIn,
+        "––",
+        hero.unitDays,
+        "––",
+        hero.unitHours,
+        "––",
+        hero.unitMinutes,
+        "––",
+        hero.unitSeconds,
+        hero.choose
+      ].join("|")}|`,
+      "the static page carries no time of its own"
+    );
+    assert.equal(html.match(/class="hero-sale"/g).length, 1);
+    for (const name of [
+      hero.hookahGift,
+      hero.gingerLemonade,
+      hero.unltd,
+      hero.hookahs
+    ]) {
       assert.ok(
         html.includes(
           `<span class="sr-only" role="img" aria-label="${name}"></span>`
@@ -163,11 +193,13 @@ for (const locale of ["uk", "ru"]) {
     links
       .get("/accessory/chasha/hlyniani/unltd")
       .onClick?.({ button: 0, detail: 0 });
+    links.get(sale).onClick?.({ button: 0, detail: 1 });
     const expected = [
-      ["home_hookah", "Hookahs", "hero_4"],
-      ["home_hookah_gift", "HOOKAH gift", "hero_1"],
-      ["home_ginger_lemonade", "Swipe Ginger Lemonade", "hero_2"],
-      ["home_unltd", "UNLTD bowls", "hero_3"]
+      ["home_hookah", "Hookahs", "hero_5"],
+      ["home_hookah_gift", "HOOKAH gift", "hero_2"],
+      ["home_ginger_lemonade", "Swipe Ginger Lemonade", "hero_3"],
+      ["home_unltd", "UNLTD bowls", "hero_4"],
+      ["home_swipe_sale", "Swipe New Year sale", "hero_1"]
     ];
     const selections = events();
     assert.equal(selections.length, expected.length);

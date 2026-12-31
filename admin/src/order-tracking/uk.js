@@ -536,22 +536,40 @@ const unexplainedPickupNumber = (value, { heading, first }) => {
 const pickupOffice = /^(пункт)\s+(?:приймання[-–— ]видачі|при[её]ма[-–— ]выдачи)(?=$|[\s:№#(])/iu;
 const bankLocker = /^(поштомат|почтомат)\s+(?:приватбанк|«приватбанк»|“приватбанк”|(["'])приватбанк\2)(?=$|[\s:№#(])/iu;
 const directoryMarker = new RegExp(
-  String.raw`(?:(?<!\p{L})(?:${headingBrand}|${alternativeMarker})|${numberMarker.source})[\s,;:–—-]*\d`, "giu");
+  String.raw`(?<!\p{L})(?:${headingBrand}|${alternativeMarker}|номер|н\.)[\s,;:–—-]*(?:[№#]\s*)?\d`, "iu");
+const buildingLabel = /(?:^|[\s,;])(?:буд(?:инок)?|д(?:ім|ом)?)\.?\s*$/iu;
+const directoryDate = new RegExp(String.raw`^(${orderStreet.source}\s*)(?=${streetDate})\d+(?:-го)?\s+`, "iu");
+const directoryHouse = /^([\p{L}’'ʼ.,;\s-]+)([№#]\s*)?\d+(?:(?:\s*\/\s*|-)\d+)?(?:[- ]?\p{L})?\.?(?=$|[\s,;])/u;
+const directoryHousePrefix = (prefix, marked) => {
+  if (buildingLabel.test(prefix)) return true;
+  const parts = prefix.trimEnd().split(/[,;]/u);
+  const inline = parts.at(-1).trim();
+  const street = (inline || parts.at(-2) || "").replace(/\.\s*/gu, " ").trim();
+  if (!/\p{L}/u.test(street)) return false;
+  if (!inline && !marked) return (parts.length === 2 && prefix.includes(",")) || hasStreetType(street);
+  // Without a clear house boundary, another word can introduce a numbered landmark.
+  return /^\S+\s+\S+$/u.test(street) && hasStreetType(street);
+};
+const directoryUnit = (text) => {
+  if (qualifiers.some((pattern) => pattern.exec(text)?.[0] === text)) return true;
+  const label = /^(\p{L}+\.?)\s*(?:[№#]\s*)?\d+\p{L}?$/u.exec(text)?.[1];
+  return label && addressComponent.test(label) && !buildingLabel.test(label);
+};
 const directoryAddress = (address, separated) => {
-  if (namedPickup.test(address) || numberedBrand.test(address)) return false;
+  if (namedPickup.test(address) || directoryMarker.test(address)) return false;
   const note = separated && /\s*\(([^()]*)\)$/u.exec(address);
   if (note) {
-    if (/\d/u.test(note[1]) && qualifier(note[1].trim())?.trim() !== "") return false;
+    if (/\d/u.test(note[1]) && !directoryUnit(note[1].trim())) return false;
     address = address.slice(0, note.index);
   }
-  for (const { index, 0: marker } of address.matchAll(directoryMarker)) {
-    const before = address.slice(0, index).replace(/,\s*$/u, "");
-    if (!/^[№#]/u.test(marker) || (!addressComponent.test(before) && !houseNumberPrefix.test(before))) return false;
-  }
-  if (orderStreet.exec(address)?.index === 0 && !unexplainedStreetNumber(address)) return true;
-  const house = separated && civicNumber.exec(address);
-  if (!house || /[\d№#():]/u.test(address.slice(0, house.index))) return false;
-  return /,\s*\d/u.test(house[0]) || hasStreetType(address);
+  const street = orderStreet.exec(address)?.index === 0;
+  if (!separated && !street) return false;
+  address = address.replace(directoryDate, "$1");
+  if (!/[\d№#]/u.test(address)) return street;
+  const house = directoryHouse.exec(address);
+  if (!house || !directoryHousePrefix(house[1], house[2])) return false;
+  const rest = address.slice(house[0].length).replace(/^\s*[,;]?\s*/u, "");
+  return !rest || rest.split(/[,;]/u).every((detail) => directoryUnit(detail.trim()));
 };
 const directoryTitle = (value) => {
   const match = pickupOffice.exec(value) ?? bankLocker.exec(value);

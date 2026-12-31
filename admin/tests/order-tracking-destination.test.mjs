@@ -2071,12 +2071,25 @@ test("an unnumbered directory heading supplies neither capacity nor street numbe
     ["Пункт приймання-видачі: с. Зелене, вул. Миру, 41", null],
     ["Пункт приймання-видачі: Соборна, 3", null],
     ["Пункт приймання-видачі: набережна Перемоги 3", null],
+    ["Пункт приймання-видачі: набережна Перемоги, 2, під'їзд 1", null],
+    ["Пункт приймання-видачі: с. Зелене, вул. Миру, 41, 1 поверх", null],
+    ["Пункт приймання-видачі: майдан Незалежності, буд. 2", null],
+    ["Пункт приймання-видачі: вул. Миру, 41/2а", null],
+    ["Пункт приймання-видачі: вул. Миру, 41, вхід №2", null],
+    ["Пункт приймання-видачі: вул. 8 Березня 41, 1 поверх", null],
     ["Пункт приймання-видачі: вул. Миру, 41 (24/7)", null],
     ["Пункт приймання-видачі: пл. Соборна, 3", null],
     ["Пункт приймання-видачі 30 кг", null],
     ["Пункт приймання-видачі: 30 кг", null],
     ["Поштомат ПриватБанк: вул. Миру, буд. №41", "locker"],
     ["Поштомат ПриватБанк: вул. Миру, №41", "locker"],
+    ["Поштомат ПриватБанк: вул. Миру, 41-43", "locker"],
+    ["Поштомат ПриватБанк: вул. Миру, 41, під’їзд №2", "locker"],
+    ["Поштомат ПриватБанк: вул. Миру, 41 (вхід №2)", "locker"],
+    ["Поштомат ПриватБанк: вул. Героїв України, 41 (оф. 5)", "locker"],
+    ["Поштомат ПриватБанк: мікрорайон Сонячний, 14, оф. 5", "locker"],
+    ["Поштомат ПриватБанк: шосе Київське, 22, корп. 2", "locker"],
+    ["Поштомат ПриватБанк: шосе Київське, 22 корпус 2", "locker"],
     ["Поштомат ПриватБанк: шосе Київське, 22", "locker"],
     ["Поштомат ПриватБанк (до 30 кг): вул. Миру, 41 (біля ринку)", "locker"],
     ["Поштомат ПриватБанк (до 30 кг): пл. Соборна, 3", "locker"],
@@ -2095,6 +2108,8 @@ test("an unnumbered directory heading supplies neither capacity nor street numbe
 test("a directory address preserves the question and approval for the same structured point", () => {
   for (const [department, WarehouseRecipient, kind, short] of [
     ["Відділення №1", "Пункт приймання-видачі (до 30 кг): мікрорайон Сонячний, 14", null, ""],
+    ["Відділення №1", "Пункт приймання-видачі: шосе Київське, 22 корпус 2, 1 поверх", null, ""],
+    ["Поштомат №1", "Поштомат ПриватБанк: вул. Миру, 41, вхід №2", "locker", "Поштомат №42"],
     ["Поштомат №1", 'Поштомат ПриватБанк: вул. Миру, 41 (маг. "АТБ")', "locker", "Поштомат №42"],
   ]) {
     const recipient = { ...order, department, deliveryType: "warehouse" };
@@ -2115,6 +2130,47 @@ test("a directory address preserves the question and approval for the same struc
     assert.equal(provenReceipt(fresh.shipment, recipientKey(recipient)), true);
   }
 });
+
+for (const [detail, addresses] of [
+  ["a second marker after a house", [
+    "вул. Миру, буд. 5 №42", "вул. Миру, будинок 5 #42", "вул. Миру, буд. 5/2 №42",
+    "вул. Миру, буд. №5, №42", "вул. Миру, 41, вхід №2, №42", "шосе Київське, 22 корпус 2 №42",
+    "вул. 8 Березня 41 №42",
+  ]],
+  ["a marker after a landmark", [
+    "вул. Миру магазин №42", "вул. Миру склад №42", "вул. Миру, магазин №42",
+    "вул. Миру, 41 (біля магазину №42), 1 поверх",
+  ]],
+  ["an unknown numbered component", [
+    "пл. Соборна, склад 42", "вулиця Соборна, віділення 42", "майдан Незалежності, невідоме 42",
+    "майдан Незалежності склад 42", "склад; 42", "вул. Миру, склад, 42", "шосе Київське, 22, корп. 2, склад 42",
+  ]],
+]) {
+  test("a directory address cannot hide " + detail + " even after approval", () => {
+    for (const [heading, type, short] of [
+      ["Пункт приймання-видачі", "Відділення", ""], ["Поштомат ПриватБанк", "Поштомат", "Поштомат №8"],
+    ]) {
+      const recipient = { ...order, department: type + " №1", deliveryType: "warehouse" };
+      const other = { WarehouseRecipientNumber: "8", WarehouseRecipient: type + " №8" };
+      const approved = approve(poll(initial, { ...other, WarehouseRecipient: short }, recipient));
+      for (const address of addresses) {
+        const department = heading + ": " + address;
+        for (const code of [4, 9]) {
+          const status = { StatusCode: code, Status: "", RecipientDateTime: code === 9 ? row.RecipientDateTime : "" };
+          for (const result of [
+            poll(initial, { ...status, ...other }, { ...recipient, department }),
+            poll(initial, { ...status, WarehouseRecipient: department }, recipient),
+            poll(approved, { ...status, ...other, WarehouseRecipient: department }, recipient),
+          ]) {
+            assert.equal(result.shipment.carrier.stage, "mismatch", department);
+            assert.equal(result.review, null, department);
+            assert.equal(provenReceipt(result.shipment, result.shipment.carrier.recipientKey), false, department);
+          }
+        }
+      }
+    }
+  });
+}
 
 test("an unknown locker site and competing directory numbers cannot authorize a second point", () => {
   checkUncertainPickup("Поштомат Невідомий магазин №42");

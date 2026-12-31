@@ -1557,6 +1557,95 @@ test("a matching city keeps its pickup across punctuation after a parenthesized 
   }
 });
 
+const checkPickupEvidence = (department, kind, branch = "42") => {
+  const recipient = { ...order, department, deliveryType: "warehouse" };
+  for (const code of [4, 9]) {
+    for (const [type, name] of [["warehouse", "Відділення"], ["locker", "Поштомат"]]) {
+      for (const number of ["42", "99", "8"]) {
+        const { shipment, review } = poll(initial, {
+          StatusCode: code, Status: "", RecipientDateTime: code === 9 ? row.RecipientDateTime : "",
+          WarehouseRecipientNumber: number, WarehouseRecipient: name + " №" + number,
+        }, recipient);
+        const label = [department, code, name, number].join(" ");
+        const matches = (!branch || number === branch) && (!kind || type === kind);
+        const stage = code === 9 ? "delivered" : "accepted";
+        assert.equal(shipment.carrier.stage, matches ? stage : "mismatch", label);
+        assert.equal(provenReceipt(shipment, recipientKey(recipient)), matches && code === 9, label);
+        if (matches) assert.equal(review, null, label);
+        else {
+          assert.equal(review?.phase, "pending", label);
+          assert.deepEqual(review.summary.order, { city: "Київ", region: "Київська", branch, kind }, label);
+        }
+      }
+    }
+  }
+};
+
+test("a comma before the pickup type keeps the carrier number separate from the street", () => {
+  for (const prefix of ["вул. Соборна, НП №42", "8 Березня 22, НП-42", "8 Березня, НП 42"]) {
+    for (const brand of ["", " Нової пошти"]) {
+      checkPickupEvidence(prefix + ", відділення" + brand, "warehouse");
+      checkPickupEvidence(prefix + ", поштомат" + brand, "locker");
+    }
+  }
+});
+
+test("a clear street number or opening hours cannot swallow a comma-separated pickup", () => {
+  for (const prefix of ["вул. Соборна 22, 42", "вул. 8 Березня 22, 42", "вул. Соборна, НП №42"]) {
+    checkPickupEvidence(prefix + ", відділення", "warehouse");
+    checkPickupEvidence(prefix + ", поштомат 24/7", "locker");
+    checkPickupEvidence(prefix + ", поштомат 2 вхід збоку", "locker");
+    checkPickupEvidence(prefix + ", відділення Нової пошти 2 поверх", "warehouse");
+    checkPickupEvidence(prefix + ", поштомат 9:00-18:00", "locker");
+    checkPickupComparison(prefix + ", відділення, школа №8", "Відділення", "42", "99");
+  }
+});
+
+test("the ordered city binds the number across a comma without borrowing a school number", () => {
+  for (const city of ["Київ (Оболонь) - ", "Київ (Оболонь) / ", "Київ (Оболонь). ", "Київ, "]) {
+    for (const [name, kind] of [["Відділення", "warehouse"], ["Поштомат", "locker"]]) {
+      for (const brand of ["", " Нової пошти"]) {
+        const point = city + "42, " + name + brand;
+        checkPickupEvidence(point, kind);
+        for (const detail of [", школа №8", " при школі №8"]) {
+          checkPickupComparison(point + detail, name, "42", "99");
+        }
+      }
+    }
+  }
+});
+
+test("an ambiguous ordinal or a second number before a comma cannot grant a pickup", () => {
+  for (const name of ["відділення", "поштомат"]) {
+    for (const brand of ["", " Нової пошти"]) {
+      checkPickupComparison("вул. Соборна №22, 42е, " + name + brand, null, "42", "99");
+      checkPickupComparison("8 Березня, 42е, " + name + brand, null, "42", "99");
+      checkPickupComparison("вул. 8 Березня, 42е, " + name + brand, null, "42", "99");
+    }
+  }
+  for (const department of [
+    "вул. Соборна, 22 склад 42", "вул. Соборна 22. НП-42", "вул. Соборна 22, 42 віділення",
+    "Київ, 42, 8, відділення", "Київ, 42, НП №8, відділення", "вул. Соборна 22, 42, НП №8, відділення",
+    "Київ, 42 або 8, поштомат", "вул. Соборна 22, 42", "НП-42, вхід з магазину №8", "Київ, 42, поштомат №8", "Київ, 42, відділення, поштомат №8",
+  ]) checkPickupComparison(department, null, "42", "99");
+});
+
+test("street components leave only an explicit postal number for matching and consent", () => {
+  for (const department of [
+    "вул. Соборна, д. 22", "вул. Соборна, дім 22", "ул. Соборная, дом 22",
+    "вул. Соборна 22, корп. 3", "вул. Героїв 95-ї бригади 22",
+  ]) checkPickupEvidence(department, null, null);
+  for (const department of [
+    "вул. Соборна 22, корп. 3, НП №42", "НП №42, вул. Соборна, 22, прим. 3",
+  ]) checkPickupEvidence(department, null);
+});
+
+test("a marked city pickup, a branded heading and an entrance at the end retain their point", () => {
+  for (const department of ["Київ — №42 відділення", "42. відділення Нової пошти", "відділення вхід з торця №42"]) {
+    checkPickupEvidence(department, "warehouse");
+  }
+});
+
 test("a regional prefix or a parenthesized street cannot verify a house before hours", () => {
   for (const place of [
     "Київська обл., М. Грушевського", "Київська обл., С. Бандери", "Київська обл., Г. Сковороди",

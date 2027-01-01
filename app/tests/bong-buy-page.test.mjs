@@ -101,14 +101,17 @@ test("a selection wider or narrower than one landing keeps its filter URL", () =
 });
 
 test("a filtered type URL equal to a landing redirects there with its other parameters", () => {
-  assert.equal(
-    filterLandingRedirect("uk", "/bong/bonhy", {
-      "currentProduct.bong.material.in": "glass",
-      sort: "cheap",
-      page: "3"
-    }),
-    "/uk/bong/bonhy/sklyani?sort=cheap"
-  );
+  for (const page of [undefined, "1", "0", "-2", "bad", ["999", "1"]]) {
+    assert.equal(
+      filterLandingRedirect("uk", "/bong/bonhy", {
+        "currentProduct.bong.material.in": "glass",
+        sort: "cheap",
+        utm_source: ["first", "second"],
+        page
+      }),
+      "/uk/bong/bonhy/sklyani?sort=cheap&utm_source=first&utm_source=second"
+    );
+  }
   assert.equal(
     filterLandingRedirect("ru", "/bong/bonhy", {
       "currentProduct.bong.percolator.in": ["false", "true"]
@@ -411,5 +414,37 @@ for (const locale of LOCALES) {
       }),
       ({ url }) => url === `/${locale}/bong/bonhy/do-20-sm?sort=new`
     );
+  });
+
+  test(`${locale} a landing filter keeps the requested page and sort on later pages`, async () => {
+    const requests = [];
+    const tree = await loadTypePage(requests).default({
+      params: { locale, type: "bonhy" },
+      searchParams: {
+        "currentProduct.bong.material.in": "glass",
+        page: ["999", "2"],
+        sort: "cheap"
+      }
+    });
+    const list = children(tree).find(({ type }) => type === ProductsPage);
+    assert.equal(list.props.initialList.pagination.page, 2);
+    const read = requests.find(({ start }) => start === 48);
+    assert.deepEqual(read.filters.and[0].currentProduct.bong.material, {
+      in: ["glass"]
+    });
+    assert.equal(read.sort[0], "price:asc");
+  });
+
+  test(`${locale} a landing filter cannot redirect a page past the end`, async () => {
+    for (const page of ["999", ["1", "3"], "10000", "9".repeat(420)]) {
+      await assert.rejects(
+        loadTypePage([]).default({
+          params: { locale, type: "bonhy" },
+          searchParams: { "currentProduct.bong.material.in": "glass", page }
+        }),
+        (error) => error === NOT_FOUND,
+        String(page)
+      );
+    }
   });
 }

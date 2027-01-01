@@ -865,6 +865,34 @@ test("a fresh product path lookup checks the publication state a worker has not 
   await world.settled();
 });
 
+test("a warm worker waits for slow publication confirmation before reporting a retirement", async (t) => {
+  const world = createWorld();
+  const worker = world.worker();
+  await brands(worker);
+  await world.settled();
+  const id = "621-kalyan-karma-3-0-clear-walnut";
+  world.strapi.raw = ({ operation }) =>
+    operation === "GetProductRoute"
+      ? { data: { productRoute: { exact: null, byNumber: null } } }
+      : { data: { brand: { meta: { pagination: { total: 49 } } } } };
+  const gate = world.holdState();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = worker.request(() =>
+    worker.route.findProductRoute("uk", id, {
+      fresh: true,
+      verifyRetirement: true
+    })
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(550);
+  gate.resolve();
+  assert.deepEqual((await pending).value, { current: true, retired: true });
+  assert.deepEqual(
+    world.strapi.calls.slice(1).map(({ operation }) => operation),
+    ["GetProductRoute", "GetRetiredBrandTotal"]
+  );
+});
+
 test("a fresh lookup while the CMS state is unreachable answers from the state the worker has", async () => {
   console.error = () => {};
   const world = createWorld();

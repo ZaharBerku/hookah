@@ -23,6 +23,7 @@ export async function GET(
       {
         signal: request.signal,
         fresh: searchParams.has("fresh"),
+        verifyRetirement: searchParams.has("retirement"),
         storedOnly
       }
     );

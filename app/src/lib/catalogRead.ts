@@ -35,6 +35,8 @@ export type CatalogReadOptions<T> = {
   slots?: string[][];
   // Checks the publication state with the CMS first, as a page render does.
   fresh?: boolean;
+  // A fresh dynamic read can wait for the full state check even on a warm worker.
+  waitForState?: boolean;
   // Off: a dynamic read answers from an old remembered state without waiting for the CMS.
   idleCheck?: boolean;
   // Answers only from stored data and never loads from the CMS; a miss throws CatalogStoredMissError.
@@ -960,7 +962,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     cache,
     {
       authoritative: !options.storedOnly && (isr || Boolean(options.fresh)),
-      brief: !isr,
+      brief: !isr && !options.waitForState,
       idleCheck: options.idleCheck,
       offline: options.storedOnly
     },

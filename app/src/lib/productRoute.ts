@@ -25,13 +25,20 @@ export const findProductRoute = async (
   {
     signal,
     fresh = false,
+    verifyRetirement = false,
     storedOnly = false
-  }: { signal?: AbortSignal; fresh?: boolean; storedOnly?: boolean } = {}
+  }: {
+    signal?: AbortSignal;
+    fresh?: boolean;
+    verifyRetirement?: boolean;
+    storedOnly?: boolean;
+  } = {}
 ): Promise<{ path?: string[]; current: boolean; retired?: true }> => {
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
   if (number === undefined) return { current: true };
-  const former = fresh && !storedOnly && formerBrand(compositeId);
+  const former =
+    fresh && verifyRetirement && !storedOnly && formerBrand(compositeId);
   const { value, current, confirmed } = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
@@ -41,9 +48,10 @@ export const findProductRoute = async (
     ],
     signal,
     fresh: fresh && !storedOnly,
+    waitForState: Boolean(former),
     storedOnly,
     idleCheck: false,
-    // The middleware asks before every product page and does not wait long.
+    // A historical URL needs a confirmed absence before it can redirect.
     lastAnswerFirst: !former,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);

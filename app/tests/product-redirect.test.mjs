@@ -670,7 +670,7 @@ test("a stored-only lookup gives the previous answer as not current while a newe
   assert.equal(world.calls.length, before);
 });
 
-test("the route lookup reads one segment, not a list or the sitemap", () => {
+test("the route lookup uses one segment without stock filters, lists or the sitemap", () => {
   for (const file of ["lib/productRoute.ts", "lib/productRouteSource.ts"]) {
     const source = readFileSync(join(src, file), "utf8");
     assert.doesNotMatch(source, /catalogProducts|SITEMAP|loadCatalog/, file);
@@ -680,7 +680,7 @@ test("the route lookup reads one segment, not a list or the sitemap", () => {
     query,
     /productRoute\(locale: \$locale, compositeId: \$compositeId\)/
   );
-  assert.doesNotMatch(query, /products|filters|pagination|\$page\b/);
+  assert.doesNotMatch(query, /products|filters|numberOf|pagination|\$page\b/);
 });
 
 test("the path endpoint answers JSON for known locales only", async () => {
@@ -815,8 +815,19 @@ const retiredFixture = (t) => {
 
 test("only the historical product path permanently redirects to its live brand", async (t) => {
   const { request, totals, world } = retiredFixture(t);
+  const checkHead = async (path, status) => {
+    const reads = world.calls.length;
+    const head = await request(path, { method: "HEAD" });
+    assert.equal(head.status, status, path);
+    assert.equal(head.headers.get("location"), null);
+    assert.equal(head.body, null);
+    assert.equal(world.calls.length, reads);
+    assert.equal(world.stateCalls.at(-1).offline, true);
+    assert.equal(world.stateCalls.at(-1).authoritative, false);
+  };
   for (const locale of ["uk", "ru"]) {
     const path = `/${locale}/hookah/karma/${RETIRED}`;
+    await checkHead(path, 200);
     const response = await request(path);
     assert.equal(response?.status, 301, path);
     assert.equal(
@@ -832,6 +843,19 @@ test("only the historical product path permanently redirects to its live brand",
         brand: { slug: { eq: "karma" } }
       }
     });
+    await checkHead(path, 200);
+    await checkHead(`/${locale}/hookah/other/${RETIRED}`, 404);
+    await checkHead(`/${locale}/tobacco/swipe/${RETIRED}`, 404);
+    assert.deepEqual(
+      await world.findProductRoute(locale, RETIRED, {
+        storedOnly: true,
+        fresh: true,
+        verifyRetirement: true
+      }),
+      { path: undefined, current: true }
+    );
+    assert.equal(world.stateCalls.at(-1).offline, true);
+    assert.equal(world.stateCalls.at(-1).authoritative, false);
     for (const other of [
       path + "-unknown",
       `/${locale}/hookah/karma/621`,
@@ -845,24 +869,59 @@ test("only the historical product path permanently redirects to its live brand",
       await request(path, { headers: { "sec-fetch-dest": "empty" } }),
       undefined
     );
-    const reads = world.calls.length;
-    const head = await request(path, { method: "HEAD" });
-    assert.notEqual(head.status, 301);
-    assert.equal(world.calls.length, reads);
   }
   assert.equal(totals.length, 2);
 });
 
-test("a restored product takes priority even without stock, and a move follows the current product", async (t) => {
+test("only a historical GET waits for slow retirement confirmation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = gate();
+  const { calls, request } = setUpMiddleware(t, async () => {
+    await slow.opened;
+    return Response.json({ path: null, current: true, retired: true });
+  });
+  const path = `/ru/hookah/karma/${RETIRED}`;
+  const exact = request(path);
+  const ordinary = request("/ru/hookah/karma/626-old");
+  const wrongBrand = request(`/ru/hookah/other/${RETIRED}`);
+  const head = request(path, { method: "HEAD" });
+  t.mock.timers.tick(1_600);
+  slow.open();
+  const response = await exact;
+  assert.equal(response?.status, 301);
+  assert.equal(
+    response.headers.get("location"),
+    "https://store.example/ru/hookah/karma"
+  );
+  assert.equal(await ordinary, undefined);
+  assert.equal(await wrongBrand, undefined);
+  assert.equal((await head).status, 200);
+  assert.deepEqual(
+    calls.map(({ init }) => init.signal.aborted),
+    [false, true, true, true]
+  );
+});
+
+test("a historical GET gives up without redirecting when verification stalls", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { calls, request } = setUpMiddleware(t, () => new Promise(() => {}));
+  const pending = request(`/uk/hookah/karma/${RETIRED}`);
+  t.mock.timers.tick(5_000);
+  assert.equal(await pending, undefined);
+  assert.equal(calls[0].init.signal.aborted, true);
+});
+
+test("a restored route takes priority and a move follows the current product", async (t) => {
   const { request, world, totals } = retiredFixture(t);
   const path = `/uk/hookah/karma/${RETIRED}`;
   assert.equal((await request(path))?.status, 301);
-  world.routes.uk.push({
-    ...routeOf(RETIRED, 621, ["hookah", "karma", RETIRED]),
-    numberOf: 0
-  });
+  world.routes.uk.push(routeOf(RETIRED, 621, ["hookah", "karma", RETIRED]));
   world.state.publish({ products: [{ odId: 621, compositeId: RETIRED }] });
   assert.equal(await request(path), undefined);
+  const alias = await request(`/uk/hookah/other/${RETIRED}`);
+  assert.equal(alias.status, 308);
+  assert.equal(alias.headers.get("location"), "https://store.example" + path);
+  assert.equal(world.stateCalls.at(-1).brief, true);
   world.routes.uk = [routeOf("621-new", 621, ["hookah", "karma", "621-new"])];
   world.state.publish({
     products: [{ odId: 621, compositeId: RETIRED }],
@@ -874,6 +933,10 @@ test("a restored product takes priority even without stock, and a move follows t
     moved.headers.get("location"),
     "https://store.example/uk/hookah/karma/621-new?utm_medium=old"
   );
+  await settle();
+  const head = await request(path + "?utm_medium=old", { method: "HEAD" });
+  assert.equal(head.status, 308);
+  assert.equal(head.headers.get("location"), moved.headers.get("location"));
   assert.equal(totals.length, 1);
 });
 

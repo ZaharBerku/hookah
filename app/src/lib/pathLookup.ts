@@ -11,7 +11,11 @@ export const isDocumentRequest = (request: NextRequest) => {
   return !destination || destination === "document";
 };
 
-const readLookup = async (request: NextRequest, apiPath: string) => {
+const readLookup = async (
+  request: NextRequest,
+  apiPath: string,
+  timeoutMs = LOOKUP_TIMEOUT_MS
+) => {
   const cookie = request.headers.get("cookie");
   // Only protected preview deployments need the visitor's cookie to reach the endpoint.
   const forwardCookie = cookie && process.env.VERCEL_ENV !== "production";
@@ -29,7 +33,7 @@ const readLookup = async (request: NextRequest, apiPath: string) => {
         retired?: unknown;
       } | null;
     },
-    LOOKUP_TIMEOUT_MS,
+    timeoutMs,
     "Internal path lookup timed out",
     request.signal
   );
@@ -39,8 +43,12 @@ export const lookupPath = async (request: NextRequest, apiPath: string) =>
   (await readLookup(request, apiPath))?.path;
 
 /** The looked-up path and whether it is current; undefined when the lookup failed. */
-export const lookupRoute = async (request: NextRequest, apiPath: string) => {
-  const answer = await readLookup(request, apiPath);
+export const lookupRoute = async (
+  request: NextRequest,
+  apiPath: string,
+  timeoutMs?: number
+) => {
+  const answer = await readLookup(request, apiPath, timeoutMs);
   return answer
     ? {
         path: answer.path,

@@ -12,7 +12,20 @@ import {
 
 type Requested = NonNullable<ReturnType<typeof parseProductUrl>>;
 
-// HEAD repeats the answer GET would give only when it is already stored; it never waits for the CMS.
+const RETIREMENT_TIMEOUT_MS = 5_000;
+
+const historicalBrand = (path: string[]) => {
+  const brand = formerBrand(path[path.length - 1]);
+  if (
+    brand &&
+    path.length === brand.length + 1 &&
+    brand.every((part, index) => path[index] === part)
+  ) {
+    return brand;
+  }
+};
+
+// A stored absence cannot tell HEAD whether the historical brand is still live.
 const storedAnswer = async (
   request: NextRequest,
   requested: Requested,
@@ -22,7 +35,11 @@ const storedAnswer = async (
     () => undefined
   );
   if (!found) return headResponse(200);
-  if (found.path === null) return headResponse(found.current ? 404 : 200);
+  if (found.path === null) {
+    return headResponse(
+      found.current && !historicalBrand(requested.path) ? 404 : 200
+    );
+  }
   const target = productRedirectPath(
     requested,
     found.path,
@@ -47,15 +64,17 @@ export const productRedirect = async (request: NextRequest) => {
     return storedAnswer(request, requested, apiPath);
   }
   try {
-    const brand = formerBrand(compositeId);
-    const historical =
-      brand &&
-      requested.path.length === brand.length + 1 &&
-      brand.every((part, index) => requested.path[index] === part);
+    const brand = historicalBrand(requested.path);
     const freshPath = `${apiPath}?fresh=1`;
-    const found = await lookupRoute(request, historical ? freshPath : apiPath);
+    const found = brand
+      ? await lookupRoute(
+          request,
+          `${freshPath}&retirement=1`,
+          RETIREMENT_TIMEOUT_MS
+        )
+      : await lookupRoute(request, apiPath);
     if (!found) return;
-    if (historical && found.current && found.retired && found.path === null) {
+    if (brand && found.current && found.retired && found.path === null) {
       const target = productUrl(requested.locale, brand);
       return NextResponse.redirect(new URL(target, request.nextUrl.origin), {
         status: 301,
@@ -63,7 +82,7 @@ export const productRedirect = async (request: NextRequest) => {
       });
     }
     if (!productRedirectPath(requested, found.path)) return;
-    const checked = historical
+    const checked = brand
       ? found
       : found.current
         ? await lookupRoute(request, freshPath).catch(() => undefined)

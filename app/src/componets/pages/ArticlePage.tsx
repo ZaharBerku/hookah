@@ -208,7 +208,12 @@ export async function ArticlePage({
           <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
             {related.map((card) => (
               <li key={card.slug}>
-                <ArticleCard locale={locale} article={card} heading="h3" />
+                <ArticleCard
+                  locale={locale}
+                  article={card}
+                  guideLabel={t("guideBadge")}
+                  heading="h3"
+                />
               </li>
             ))}
           </ul>

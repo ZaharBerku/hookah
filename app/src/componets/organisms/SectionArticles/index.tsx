@@ -26,7 +26,12 @@ export async function SectionArticles({
       <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
         {articles.map((article) => (
           <li key={article.slug}>
-            <ArticleCard locale={locale} article={article} heading="h3" />
+            <ArticleCard
+              locale={locale}
+              article={article}
+              guideLabel={t("guideBadge")}
+              heading="h3"
+            />
           </li>
         ))}
       </ul>

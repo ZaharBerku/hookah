@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
 
 import { FakeElement, FakeTarget, installPage } from "./support/fake-dom.mjs";
+import { guideTest } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const read = (file) => readFileSync(resolve(src, "guides/draw", file), "utf8");
-const html = read("uk.html");
-const { strings } = JSON.parse(read("uk.json"));
+let html;
+let strings;
+const test = guideTest("draw", (text) => ({ html, strings } = text));
 const { mount } = createLoader({})(resolve(src, "guides/draw/runtime.ts"));
 
 const VOID_TAGS = new Set(["br", "input"]);
@@ -617,7 +616,12 @@ test("a draw fragment that lacks a part or has a control that cannot work fails 
     [without('id="try-it"'), /#quiz #try-it$/],
     [without('data-change="bowl"'), /\.tag\[data-change="bowl"\]$/],
     [
-      swapped(' aria-label="Чаша. Змінити прохідність отворів"', ""),
+      swapped(
+        / aria-label="[^"]+"(?=>)/.exec(
+          html.slice(html.indexOf('data-change="bowl"'))
+        )[0],
+        ""
+      ),
       /aria-label on the \.tag of bowl$/
     ],
     [swapped('data-part="hose"', 'data-part="mouth"'), target("hose")],

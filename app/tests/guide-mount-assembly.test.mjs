@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
 
 import { FakeElement, FakeTarget, installPage } from "./support/fake-dom.mjs";
+import { guideTest } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const { mount } = createLoader({})(resolve(src, "guides/assembly/runtime.ts"));
-const { strings } = JSON.parse(
-  readFileSync(resolve(src, "guides/assembly/uk.json"), "utf8")
-);
+let strings;
+const test = guideTest("assembly", (text) => ({ strings } = text));
 
 const buttons = [
   "button#build-mode",

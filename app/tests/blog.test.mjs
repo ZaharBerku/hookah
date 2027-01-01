@@ -11,6 +11,7 @@ import {
   jsonLd,
   locales,
   messages,
+  relation,
   render,
   setup
 } from "./support/blog-pages.mjs";
@@ -67,6 +68,169 @@ test("the blog index lists cards with breadcrumbs and hreflang for filled locale
       "x-default": `${base}/uk/blog`
     }
   });
+});
+
+const coverOf = (slug) =>
+  relation({
+    url: `https://strapi-hookah-images.s3.us-east-1.amazonaws.com/${slug}.png`,
+    alternativeText: null,
+    width: 1600,
+    height: 900
+  });
+const GUIDE_ROWS = [
+  card("plain-new", { publishedOn: "2026-12-30", guide: null }),
+  card("guide-new", { publishedOn: "2026-12-29", guide: "water" }),
+  card("plain-mid", { publishedOn: "2026-12-28", guide: "unknown" }),
+  card("guide-old", { publishedOn: "2026-12-27", guide: "bong" }),
+  card("plain-old", { publishedOn: "2026-12-26", guide: null })
+].map((row) => ({ ...row, cover: coverOf(row.slug) }));
+// Every guide has a text in both languages, so a language without one is made up.
+const UKRAINIAN_ONLY = {
+  "@/guides/locales": {
+    hasGuideContent: (guide, locale) => locale === "uk" && Boolean(guide)
+  }
+};
+const blogIndex = (locale, rows, extra) =>
+  render(
+    setup({
+      strapi: { ...defaultStrapi, [locale]: rows },
+      extra
+    }).index.default({ params: { locale } })
+  );
+const cardSlugs = (html) =>
+  [...html.matchAll(/href="\/(?:uk|ru)\/blog\/([^"]+)"/g)].map(
+    ([, slug]) => slug
+  );
+const headings = (html, level) =>
+  [
+    ...html.matchAll(new RegExp(`<h${level}\\b[^>]*>([^<]*)</h${level}>`, "g"))
+  ].map(([, text]) => text);
+const badges = (html, locale = "uk") =>
+  html.split(`>${messages[locale].Blog.guideBadge}</span>`).length - 1;
+
+for (const locale of locales)
+  test(`${locale}: the blog index shows the guides first, in a section of their own`, async () => {
+    const html = await blogIndex(locale, GUIDE_ROWS);
+    const copy = messages[locale].Blog;
+
+    assert.deepEqual(headings(html, 2), [copy.guides, copy.articles]);
+    const order = [
+      "guide-new",
+      "guide-old",
+      "plain-new",
+      "plain-mid",
+      "plain-old"
+    ];
+    assert.deepEqual(cardSlugs(html), order);
+    assert.deepEqual(
+      headings(html, 3),
+      order.map((slug) => `Title ${slug}`)
+    );
+    const [guides, others] = html.split(`>${copy.articles}</h2>`);
+    assert.deepEqual(cardSlugs(guides), order.slice(0, 2));
+    assert.equal(badges(guides, locale), 2);
+    assert.equal(badges(others, locale), 0);
+
+    const images = [...html.matchAll(/<img [^>]*>/g)].map(([tag]) => tag);
+    assert.deepEqual(
+      images.map((tag) => /fetchPriority="high"/.test(tag)),
+      [true, false, false, false, false]
+    );
+    assert.deepEqual(
+      images.map((tag) => /loading="lazy"/.test(tag)),
+      [false, false, false, true, true]
+    );
+  });
+
+const { GET_ARTICLES_QUERY, GET_ARTICLE_BY_SLUG_QUERY } = createLoader({})(
+  resolve(src, "query/article.ts")
+);
+const articlesField = (query, operation) =>
+  query.definitions.find(
+    ({ kind, name }) =>
+      kind === "OperationDefinition" && name.value === operation
+  ).selectionSet.selections[0];
+const select = (field, name) =>
+  field.selectionSet.selections.find((child) => child.name?.value === name);
+
+for (const [query, operation] of [
+  [GET_ARTICLES_QUERY, "GetArticles"],
+  [GET_ARTICLE_BY_SLUG_QUERY, "GetArticleBySlug"]
+])
+  test(`${operation} asks for the guide of an article`, () => {
+    const field = articlesField(query, operation);
+    assert.ok(select(select(select(field, "data"), "attributes"), "guide"));
+  });
+
+test("the article list asks for the newest first", () => {
+  const sort = articlesField(GET_ARTICLES_QUERY, "GetArticles").arguments.find(
+    ({ name }) => name.value === "sort"
+  );
+  assert.deepEqual(
+    sort.value.values.map(({ value }) => value),
+    ["publishedOn:desc", "slug:asc"]
+  );
+});
+
+test("a blog of guides only has no empty second section", async () => {
+  const html = await blogIndex(
+    "uk",
+    GUIDE_ROWS.filter(({ slug }) => slug.startsWith("guide"))
+  );
+  assert.deepEqual(headings(html, 2), [messages.uk.Blog.guides]);
+  assert.equal(badges(html), 2);
+});
+
+test("a blog index without a guide in its locale is one plain list", async () => {
+  const plain = GUIDE_ROWS.map((row) => ({ ...row, guide: null }));
+  for (const [locale, rows, extra] of [
+    ["ru", GUIDE_ROWS, UKRAINIAN_ONLY],
+    ["ru", plain],
+    ["uk", plain]
+  ]) {
+    const html = await blogIndex(locale, rows, extra);
+    const titles = rows.map(({ title }) => title);
+    assert.deepEqual(headings(html, 2), titles, locale);
+    assert.deepEqual(headings(html, 3), [], locale);
+    assert.equal(badges(html, locale), 0, locale);
+    assert.doesNotMatch(html, /<section/);
+    assert.match(
+      html,
+      /<\/p><\/div><ul class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3"><li><article class="flex flex-col gap-3">/
+    );
+    assert.equal(html, await blogIndex(locale, plain));
+  }
+});
+
+test("the guide badge is text beside the card link, with or without a cover", async () => {
+  for (const cover of [null, coverOf("cover")]) {
+    const html = await blogIndex("uk", [
+      card("guide", { guide: "heat", cover })
+    ]);
+    const [link] = html.match(/<a [^>]*href="\/uk\/blog\/guide"[\s\S]*?<\/a>/);
+    assert.ok(!link.includes(messages.uk.Blog.guideBadge));
+    assert.equal(cardSlugs(html).length, 1);
+    assert.equal(badges(html), 1);
+  }
+});
+
+test("related articles carry the guide badge", async () => {
+  const row = card("vybir-vuhillya");
+  const { detail } = setup({
+    strapi: {
+      ...defaultStrapi,
+      uk: [row, card("guide", { guide: "heat" }), card("plain")],
+      details: {
+        ...defaultStrapi.details,
+        uk: { "vybir-vuhillya": article("vybir-vuhillya") }
+      }
+    }
+  });
+  const html = await render(
+    detail.default({ params: { locale: "uk", slug: "vybir-vuhillya" } })
+  );
+  assert.deepEqual(cardSlugs(html).sort(), ["guide", "plain"]);
+  assert.equal(badges(html), 1);
 });
 
 test("an empty blog says so, is noindex and has no hreflang to it or from a sibling", async () => {
@@ -327,6 +491,7 @@ const categorySetup = (options = {}) =>
   setup({
     ...options,
     extra: {
+      ...options.extra,
       "@/componets/pages/ProductsPage": {
         ProductsPage: () => React.createElement("div", { "data-catalog": "" })
       },
@@ -373,6 +538,22 @@ test("category pages show up to three newest articles in the matching locale and
     assert.ok(html.includes("Полезные статьи"));
     assert.ok(html.indexOf("data-catalog") < html.indexOf("Полезные статьи"));
     assert.ok(html.indexOf("Полезные статьи") < html.indexOf("data-faq"));
+  }
+});
+
+test("the articles of a category page carry the guide badge in a language that has the guide", async () => {
+  const rows = [card("guide", { guide: "heat" }), card("plain")];
+  const strapi = { ...defaultStrapi, uk: rows, ru: rows };
+  for (const [extra, russian] of [
+    [undefined, 1],
+    [UKRAINIAN_ONLY, 0]
+  ]) {
+    const state = categorySetup({ strapi, extra });
+    assert.equal(badges(await renderCategory(state, "coal", "uk")), 1);
+    assert.equal(
+      badges(await renderCategory(state, "coal", "ru"), "ru"),
+      russian
+    );
   }
 });
 

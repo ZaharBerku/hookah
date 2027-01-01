@@ -254,6 +254,7 @@ export const mount = defineMount((guide) => {
     })
   );
 
+  // Ukrainian and Russian write a decimal the same way.
   const oneDecimal = new Intl.NumberFormat("uk-UA", {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1

@@ -156,6 +156,7 @@ const article = (index) =>
   renderToStaticMarkup(
     React.createElement(ArticleCard, {
       locale: "uk",
+      guideLabel: "Guide",
       priority: articleCardPriority(index),
       article: {
         slug: `a-${index}`,

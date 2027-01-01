@@ -4,6 +4,7 @@ import {
   articleCardPriority
 } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { hasGuideContent } from "@/guides/locales";
 import { getTranslations } from "next-intl/server";
 
 import { listArticles } from "@/lib/articles";
@@ -11,6 +12,7 @@ import type { Locale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import type { ArticleCard as ArticleCardData } from "@/utils/types/query/article";
 
 const otherLocale = (locale: Locale): Locale => (locale === "uk" ? "ru" : "uk");
 
@@ -59,6 +61,30 @@ export async function BlogPage({ locale }: { locale: Locale }) {
     getTranslations({ locale, namespace: "Blog" }),
     listArticles(locale)
   ]);
+  const guides = articles.filter(({ guide }) => hasGuideContent(guide, locale));
+  const others = articles.filter(
+    ({ guide }) => !hasGuideContent(guide, locale)
+  );
+
+  const renderGrid = (
+    cards: ArticleCardData[],
+    heading: "h2" | "h3",
+    offset = 0
+  ) => (
+    <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+      {cards.map((article, index) => (
+        <li key={article.slug}>
+          <ArticleCard
+            locale={locale}
+            article={article}
+            guideLabel={t("guideBadge")}
+            heading={heading}
+            priority={articleCardPriority(offset + index)}
+          />
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <>
@@ -78,20 +104,24 @@ export async function BlogPage({ locale }: { locale: Locale }) {
             />
           </p>
         </div>
-        {articles.length ? (
-          <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-            {articles.map((article, index) => (
-              <li key={article.slug}>
-                <ArticleCard
-                  locale={locale}
-                  article={article}
-                  priority={articleCardPriority(index)}
-                />
-              </li>
-            ))}
-          </ul>
-        ) : (
+        {!articles.length && (
           <p className="text-base text-muted">{t("empty")}</p>
+        )}
+        {guides.length > 0 ? (
+          <div className="space-y-16">
+            <section className="space-y-6">
+              <h2 className="text-xl font-bold">{t("guides")}</h2>
+              {renderGrid(guides, "h3")}
+            </section>
+            {others.length > 0 && (
+              <section className="space-y-6">
+                <h2 className="text-xl font-bold">{t("articles")}</h2>
+                {renderGrid(others, "h3", guides.length)}
+              </section>
+            )}
+          </div>
+        ) : (
+          others.length > 0 && renderGrid(others, "h2")
         )}
       </div>
     </>

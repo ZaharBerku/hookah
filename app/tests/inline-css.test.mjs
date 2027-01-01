@@ -47,9 +47,9 @@ test.before(async () => {
   const cwd = process.cwd();
   process.chdir(appRoot);
   try {
-    const module = { exports: {} };
-    new Function("module", await compile())(module);
-    inlineCss = module.exports;
+    const compiled = { exports: {} };
+    new Function("module", await compile())(compiled);
+    inlineCss = compiled.exports;
   } finally {
     process.chdir(cwd);
   }
@@ -90,13 +90,14 @@ test("stylesheets are imported only through the inline sheet", () => {
   ]);
 });
 
-test("a word in the code of a guide adds no rule to the sheet of every page", async () => {
+test("a word in guide or game code adds no rule to the sheet of every page", async () => {
   const tree = mkdtempSync(join(tmpdir(), "content-"));
   const cwd = process.cwd();
   try {
     for (const [file, word] of [
       ["src/guides/any/runtime.ts", "underline"],
       ["src/guides/mount.ts", "uppercase"],
+      ["src/games/assembly/Game.tsx", "lowercase"],
       ["src/utils/any.ts", "italic"]
     ]) {
       mkdirSync(dirname(join(tree, file)), { recursive: true });
@@ -113,6 +114,7 @@ test("a word in the code of a guide adds no rule to the sheet of every page", as
     );
     assert.match(css, /\.italic\s*\{/);
     assert.doesNotMatch(css, /\.underline\s*\{/);
+    assert.doesNotMatch(css, /\.lowercase\s*\{/);
     assert.doesNotMatch(css, /\.uppercase\s*\{/);
   } finally {
     process.chdir(cwd);

@@ -4,8 +4,12 @@ import plugin from "tailwindcss/plugin";
 import { responsiveTextPlugin } from "./src/utils/plugins/responsiveTextPlugin";
 
 const config: Config = {
-  // A guide is styled by its own sheet, and a word in its code would add a rule here.
-  content: ["./src/**/*.{js,ts,jsx,tsx,mdx}", "!./src/guides/**"],
+  // Guides and games have their own stylesheets.
+  content: [
+    "./src/**/*.{js,ts,jsx,tsx,mdx}",
+    "!./src/guides/**",
+    "!./src/games/**"
+  ],
   theme: {
     screens: {
       bp320: "320px",

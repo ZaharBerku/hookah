@@ -39,7 +39,10 @@ const HOOKAH_ARTICLES = [
   "zapravka-dlia-kalianu",
   "kalian-bez-nikotynu",
   "yak-kuryty-kalian",
-  "chomu-kalian-ne-tiahne"
+  "chomu-kalian-ne-tiahne",
+  "elektronnyi-kalian",
+  "yak-zrobyty-kalian",
+  "shcho-take-dyfuzor"
 ];
 const BONG_ARTICLES = [
   "yak-vybraty-bonh",
@@ -48,13 +51,16 @@ const BONG_ARTICLES = [
   "yak-chystyty-bonh",
   "perkolyator-u-bonhu",
   "shcho-take-vodnyk",
-  "yak-vybraty-trubku"
+  "yak-vybraty-trubku",
+  "hrynder-svoimy-rukamy"
 ];
 const POD_ARTICLES = [
   "yaku-pod-systemu-kupyty",
   "vaporesso-eco-nano-2-chy-pro",
   "elf-bar-elfx-kartrydzhi",
-  "yak-zapravyty-podik"
+  "yak-zapravyty-podik",
+  "shcho-take-podik",
+  "skilky-koshtuie-podik"
 ];
 const ALL_ARTICLES = [...HOOKAH_ARTICLES, ...BONG_ARTICLES, ...POD_ARTICLES];
 const POD_COPY_BAN =
@@ -124,7 +130,11 @@ const TOPIC_LINKS = {
   "yaku-pod-systemu-kupyty": "pod/pod-systemy",
   "vaporesso-eco-nano-2-chy-pro": "pod/pod-systemy",
   "elf-bar-elfx-kartrydzhi": "pod/kartrydzhi",
-  "yak-zapravyty-podik": "pod/kartrydzhi"
+  "yak-zapravyty-podik": "pod/kartrydzhi",
+  "shcho-take-dyfuzor": "accessory",
+  "shcho-take-podik": "pod/pod-systemy",
+  "skilky-koshtuie-podik": "pod/pod-systemy",
+  "hrynder-svoimy-rukamy": "bong/hryndery"
 };
 
 const load = createLoader({

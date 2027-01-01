@@ -44,7 +44,13 @@ const BLOG_SLUGS = new Set([
   "kalian-bez-nikotynu",
   "yak-kuryty-kalian",
   "chomu-kalian-ne-tiahne",
-  "yak-zapravyty-podik"
+  "yak-zapravyty-podik",
+  "elektronnyi-kalian",
+  "yak-zrobyty-kalian",
+  "shcho-take-dyfuzor",
+  "shcho-take-podik",
+  "skilky-koshtuie-podik",
+  "hrynder-svoimy-rukamy"
 ]);
 const STATIC_PAGES = new Set([
   "",

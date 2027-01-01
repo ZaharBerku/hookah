@@ -49,7 +49,13 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],
   "vaporesso-eco-nano-2-chy-pro": ["podSystems", "pod"],
   "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"],
-  "yak-zapravyty-podik": ["cartridges", "podSystems", "pod"]
+  "yak-zapravyty-podik": ["cartridges", "podSystems", "pod"],
+  "elektronnyi-kalian": ["hookah", "bowls", "podSystems"],
+  "yak-zrobyty-kalian": ["hookah", "flasks", "hoses"],
+  "shcho-take-dyfuzor": ["hookah", "accessory", "flasks"],
+  "shcho-take-podik": ["podSystems", "cartridges", "pod"],
+  "skilky-koshtuie-podik": ["podSystems", "cartridges", "pod"],
+  "hrynder-svoimy-rukamy": ["grinders", "bong"]
 };
 
 export const SEE_ALSO_ARTICLES = Object.keys(BY_SLUG);
@@ -87,7 +93,13 @@ export const ARTICLE_TOPICS: Record<string, ArticleTopic> = {
   "yaku-pod-systemu-kupyty": "pod",
   "vaporesso-eco-nano-2-chy-pro": "pod",
   "elf-bar-elfx-kartrydzhi": "pod",
-  "yak-zapravyty-podik": "pod"
+  "yak-zapravyty-podik": "pod",
+  "elektronnyi-kalian": "hookah",
+  "yak-zrobyty-kalian": "hookah",
+  "shcho-take-dyfuzor": "accessory",
+  "shcho-take-podik": "pod",
+  "skilky-koshtuie-podik": "pod",
+  "hrynder-svoimy-rukamy": "bong"
 };
 
 export const NEAREST_TOPICS: Record<ArticleTopic, ArticleTopic[]> = {

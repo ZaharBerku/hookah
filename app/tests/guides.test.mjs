@@ -9,6 +9,9 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 const load = createLoader({});
 const { GUIDE_IDS } = load(resolve(src, "guides/ids.ts"));
 const { GUIDE_META, guideMeta } = load(resolve(src, "guides/meta.ts"));
+const { GUIDE_LOCALES, hasGuideContent } = load(
+  resolve(src, "guides/locales.ts")
+);
 const { guideContent } = load(resolve(src, "guides/content.ts"));
 const { GUIDE_RUNTIMES } = load(resolve(src, "guides/runtimes.ts"));
 const { SEE_ALSO_LINKS } = load(resolve(src, "utils/seo/articleSeeAlso.ts"));
@@ -181,6 +184,24 @@ test("an unknown guide or a locale without content resolves to nothing", () => {
   }
   assert.equal(guideContent("water", "ru"), null);
   assert.deepEqual(guideMeta("water"), GUIDE_META.water);
+});
+
+test("the light list of guide locales agrees with the registry of texts", () => {
+  assert.deepEqual(Object.keys(GUIDE_LOCALES), [...GUIDE_IDS]);
+  for (const locale of ["uk", "ru"]) {
+    for (const id of [...GUIDE_IDS, "unknown", "constructor", "", null]) {
+      assert.equal(
+        hasGuideContent(id, locale),
+        guideContent(id, locale) !== null,
+        `${id} ${locale}`
+      );
+    }
+    assert.equal(hasGuideContent(undefined, locale), false);
+  }
+  assert.doesNotMatch(
+    read("guides/locales.ts"),
+    /from "[^"]*(\/content|\.html|\.json|css)"/
+  );
 });
 
 test("every guide has a topic and see-also keys that exist", () => {

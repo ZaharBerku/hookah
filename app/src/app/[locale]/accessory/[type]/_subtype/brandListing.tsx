@@ -79,8 +79,7 @@ export async function subtypeBrandPage(
       category: Category.ACCESSORY,
       type,
       subtype,
-      brandSlug: brand,
-      path: `accessory/${type}/${subtype}/${brand}`
+      brandSlug: brand
     }),
     getBrandTexts(locale, namespace, name),
     listingFilter({

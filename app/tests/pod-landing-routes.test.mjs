@@ -4,7 +4,6 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { redirectOf } from "./support/next-store.mjs";
 
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
@@ -206,8 +205,7 @@ const loadLanding = (total, picks, listed) => {
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      },
-      permanentRedirect: appRequire("next/navigation").permanentRedirect
+      }
     },
     "@/lib/server": {
       cachedQuery: async (request) => answer(request),
@@ -243,13 +241,7 @@ for (const locale of LOCALES) {
     });
     await assert.rejects(
       empty.Page(request(locale, { page: "2" })),
-      (error) => {
-        assert.deepEqual(redirectOf(error), {
-          url: `/${locale}/pod/pod-systemy/z-ekranom`,
-          status: 308
-        });
-        return true;
-      }
+      (error) => error === NOT_FOUND
     );
     const filled = loadLanding(1).catalogLandingRoute("pod", "do-500-hrn");
     const metadata = await filled.generateMetadata(request(locale));

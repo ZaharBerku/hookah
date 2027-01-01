@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { createHookRunner } from "./support/hook-runner.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { redirectOf } from "./support/next-store.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const PLAIN = "PLAIN_QUERY";
 const RANGE = "RANGE_QUERY";
@@ -301,21 +301,47 @@ test("a tobacco listing asks 48 cards on the plain, sorted and weight paths", as
   assert.equal(weighed.list.pagination.pageSize, 48);
 });
 
-test("a page past the last page of 48 redirects to the last page", async () => {
-  await assert.rejects(
-    serverList(catalogOf(96), {
-      category: "coal",
-      searchParams: { page: "3" },
-      path: "coal"
-    }),
-    (error) => {
-      assert.deepEqual(redirectOf(error), {
-        url: "/uk/coal?page=2",
-        status: 308
+test("all six sections render the last page and reject the next page in both locales", async () => {
+  const items = catalogOf(96);
+  for (const locale of ["uk", "ru"]) {
+    for (const category of [
+      "hookah",
+      "coal",
+      "accessory",
+      "bong",
+      "tobacco",
+      "pod"
+    ]) {
+      const input = { locale, category };
+      const { list } = await serverList(items, {
+        ...input,
+        searchParams: { page: "2" }
       });
-      return true;
+      assert.equal(list.pagination.page, 2, category);
+      assert.equal(list.products.length, 48, category);
+      await assert.rejects(
+        serverList(items, { ...input, searchParams: { page: "3" } }),
+        isNotFound,
+        `${locale}/${category}`
+      );
     }
-  );
+  }
+});
+
+test("custom and sorted listings reject overruns of their own result set", async () => {
+  for (const input of [
+    { query: TOP, defaultFilter: { numberOf: { gt: 0 } } },
+    { category: "hookah", brandSlug: "yahya" },
+    { category: "bong" }
+  ]) {
+    await assert.rejects(
+      serverList(catalogOf(60), {
+        ...input,
+        searchParams: { sort: "cheap", page: ["1", "3"] }
+      }),
+      isNotFound
+    );
+  }
 });
 
 const loadPage = (

@@ -90,8 +90,7 @@ export default async function Brand(props: {
       searchParams,
       category: Category.POD,
       type: params.type,
-      brandSlug: params.brand,
-      path: `pod/${params.type}/${params.brand}`
+      brandSlug: params.brand
     }),
     listingFilter({
       locale,

@@ -1,5 +1,5 @@
 import type { DocumentNode } from "graphql";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import {
   type StorePolicy,
@@ -16,6 +16,7 @@ import {
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
+  MAX_LIST_PAGE,
   PAGE_PARAM,
   buildListFilters,
   listKey,
@@ -23,7 +24,6 @@ import {
   parseListPage,
   sameFilters
 } from "@/utils/catalog/filters";
-import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
   type ProductPage,
   fetchProductPage,
@@ -48,8 +48,6 @@ interface InitialProductListInput {
   defaultFilter?: ListFilters;
   landing?: LandingFilter | null;
   timeoutMs?: number;
-  // The listing's own path without the locale; a page past its end then moves to the last page.
-  path?: string;
 }
 
 type InitialListRoute = Pick<
@@ -132,11 +130,11 @@ export const getInitialProductList = async ({
   searchParams,
   query,
   timeoutMs,
-  path,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
-  const budget = listingReadBudget(searchParams);
   const page = parseListPage(searchParams?.[PAGE_PARAM]);
+  if (page > MAX_LIST_PAGE) notFound();
+  const budget = listingReadBudget(searchParams);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
   const urlFilters = parseFilterParams(toEntries(searchParams));
@@ -147,39 +145,54 @@ export const getInitialProductList = async ({
     !projection && isPromoList(route)
       ? PROMO_LIST_PAGE_TAGS
       : listPageTags(query || projection || !ownsRoute(route) ? {} : route);
+  const readPage = async (fresh = false): Promise<ProductPage> => {
+    let stale = false;
+    const result = await fetchProductPage({
+      run: async (query, variables) => {
+        const answer = await cachedQuery({
+          query,
+          variables,
+          projection,
+          pageTags,
+          fresh,
+          storeWhen: listStorePolicy(variables)
+        });
+        if (answer.stale) stale = true;
+        return answer.data;
+      },
+      locale: currentLocale,
+      filters,
+      page,
+      pageSize,
+      query,
+      split: listSplit(route.category, sort),
+      sort,
+      mixBrands: !query && mixesBrands(route.category, sort, filters),
+      leadCheapest: leadsCheapest(route.category, sort)
+    });
+    if (
+      !Array.isArray(result.products) ||
+      !Number.isInteger(result.pagination?.pageCount) ||
+      result.pagination.pageCount < 0
+    ) {
+      throw new Error("Strapi returned an incomplete product listing");
+    }
+    if (stale && page > 1 && page > result.pagination.pageCount) {
+      if (fresh) throw new Error("Strapi could not confirm the last page");
+      return readPage(true);
+    }
+    return result;
+  };
   let result: ProductPage;
   try {
     result = await withTimeout(
-      fetchProductPage({
-        run: async (query, variables) =>
-          (
-            await cachedQuery({
-              query,
-              variables,
-              projection,
-              pageTags,
-              storeWhen: listStorePolicy(variables)
-            })
-          ).data,
-        locale: currentLocale,
-        filters,
-        page,
-        pageSize,
-        query,
-        split: listSplit(route.category, sort),
-        sort,
-        mixBrands: !query && mixesBrands(route.category, sort, filters),
-        leadCheapest: leadsCheapest(route.category, sort)
-      }),
+      readPage(),
       timeoutMs ?? budget.timeoutMs,
       "Strapi product listing timed out"
     );
-    if (!result.pagination || !Array.isArray(result.products)) {
-      throw new Error("Strapi returned an incomplete product listing");
-    }
   } catch (error) {
     // A Strapi without the landing's field rejects its filter: nothing matches.
-    if (!route.landing || !isRejectedQuery(error)) {
+    if (page > 1 || !route.landing || !isRejectedQuery(error)) {
       if (timeoutMs !== undefined || budget.clientFallback) {
         markCatalogDegraded();
         return null;
@@ -196,13 +209,7 @@ export const getInitialProductList = async ({
       pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
-  const { pageCount } = result.pagination;
-  if (page > 1 && page > pageCount) {
-    if (!path) notFound();
-    permanentRedirect(
-      lastPageHref(currentLocale, path, searchParams, pageCount)
-    );
-  }
+  if (page > 1 && page > result.pagination.pageCount) notFound();
   if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {
     markCatalogDegraded();

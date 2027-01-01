@@ -6,6 +6,8 @@ import {
 } from "@/lib/productList";
 import {
   type InitialProductList,
+  MAX_LIST_PAGE,
+  parseListPage,
   searchParamFilters
 } from "@/utils/catalog/filters";
 import { Category } from "@/utils/types/enum";
@@ -30,6 +32,8 @@ export async function getListingSnapshot({
   list: InitialProductList | null;
   robots: typeof NOINDEX | undefined;
 }> {
+  if (parseListPage(searchParams?.page) > MAX_LIST_PAGE)
+    return { list: null, robots: undefined };
   if (
     listing.category === Category.BONG &&
     Object.keys(searchParamFilters(searchParams)).length
@@ -45,7 +49,7 @@ export async function getListingSnapshot({
       timeoutMs
     });
   } catch (error) {
-    // A page past the end is answered by the page itself, which knows where to send it.
+    // The page itself owns the 404.
     if (isNotFound(error)) return { list: null, robots: undefined };
     throw error;
   }

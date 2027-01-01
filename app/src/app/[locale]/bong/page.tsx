@@ -50,8 +50,7 @@ export default async function Bong(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.BONG,
-      path: "bong"
+      category: Category.BONG
     }),
     listingFilter({
       locale,

@@ -232,14 +232,6 @@ const loadRejectingList = (error) => {
       }
     },
     "@/query/schema": { GET_PRODUCTS_QUERY: "DEFAULT_QUERY" },
-    "next/navigation": {
-      notFound: () => {
-        throw new Error("not found");
-      },
-      permanentRedirect: (url) => {
-        throw Object.assign(new Error("permanent redirect"), { url });
-      }
-    },
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
   });
   return {
@@ -297,18 +289,13 @@ test("a rejected landing is logged with its filter and the refusal", async (t) =
   }
 });
 
-test("a later page of a rejected landing redirects to the clean landing", async (t) => {
-  const warn = t.mock.method(console, "warn", () => {});
-  const { getInitialProductList } = loadRejectingList(graphqlRejection());
+test("a rejected landing filter does not prove a later page is absent", async () => {
+  const failure = graphqlRejection();
+  const { getInitialProductList } = loadRejectingList(failure);
   await assert.rejects(
-    getInitialProductList({
-      ...LANDING_ROUTE,
-      searchParams: { page: "2" },
-      path: "bong/bonhy/sklyani"
-    }),
-    { message: "permanent redirect", url: "/uk/bong/bonhy/sklyani" }
+    getInitialProductList({ ...LANDING_ROUTE, searchParams: { page: "2" } }),
+    (error) => error === failure
   );
-  assert.equal(warn.mock.callCount(), 1);
 });
 
 test("other listing failures are still thrown", async (t) => {

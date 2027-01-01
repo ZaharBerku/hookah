@@ -1,6 +1,10 @@
 "use client";
 
 import { Button, Typography } from "@/componets/atoms";
+import {
+  isSecretArticle,
+  SecretArticleLink
+} from "@/componets/molecules/SecretArticle";
 import { Cards, ProductSection } from "@/componets/organisms";
 import { GET_ALL_PRODUCTS_BY_NAME_QUERY } from "@/query/schema";
 import { useLazyQuery } from "@apollo/client";
@@ -23,6 +27,7 @@ const SearchPage: FC<SearchPageProps> = ({
   emptyMessage,
   errorMessage
 }) => {
+  const secret = isSecretArticle(value);
   const [products, setProducts] = useState<any>(null);
   const [failed, setFailed] = useState(false);
   const [pagination, setPagination] = useState<{
@@ -40,7 +45,7 @@ const SearchPage: FC<SearchPageProps> = ({
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
     const result = await fetchProducts({
       variables: {
-        name: value,
+        name: secret ? value.trim() : value,
         locale: currentLocale,
         page: (pagination?.page ?? 0) + 1
       }
@@ -62,13 +67,15 @@ const SearchPage: FC<SearchPageProps> = ({
     fetchPaginationProduct();
   }, []);
 
-  if (products === null && loading) {
+  if (!secret && products === null && loading) {
     return <Cards />;
   }
 
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography className="text-black font-bold" tag="h1" text={label} />
+      {secret && <SecretArticleLink />}
+      {products === null && loading && <Cards />}
       {failed && (
         <div role="status">
           <p>{errorMessage}</p>
@@ -93,7 +100,7 @@ const SearchPage: FC<SearchPageProps> = ({
           />
         </>
       ) : (
-        products !== null && !failed && <p>{emptyMessage}</p>
+        !secret && products !== null && !failed && <p>{emptyMessage}</p>
       )}
     </section>
   );

@@ -9,7 +9,10 @@ export const dynamic = "force-dynamic";
 export const metadata = { robots: { index: false, follow: true } };
 
 export default async function Search(props: {
-  searchParams: Promise<{ search?: string; seach?: string }>;
+  searchParams: Promise<{
+    search?: string | string[];
+    seach?: string | string[];
+  }>;
   params: Promise<{ locale: "uk" | "ru" }>;
 }) {
   const params = await props.params;
@@ -19,7 +22,8 @@ export default async function Search(props: {
     namespace: "SearchPage"
   });
   // Support both 'search' (new) and 'seach' (legacy) parameters
-  const query = searchParams.search || searchParams.seach || "";
+  const raw = searchParams.search || searchParams.seach || "";
+  const query = Array.isArray(raw) ? raw[0] ?? "" : raw;
   return (
     <>
       <Breadcrumb

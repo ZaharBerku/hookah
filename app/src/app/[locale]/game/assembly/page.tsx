@@ -5,6 +5,8 @@ import uk from "@/games/assembly/uk.json";
 import { unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+
 export const dynamic = "force-dynamic";
 
 const messages = { uk, ru };
@@ -17,9 +19,23 @@ async function gameLocale({ params }: Props) {
 }
 
 export async function generateMetadata(props: Props) {
-  const ui = messages[await gameLocale(props)];
+  const locale = await gameLocale(props);
+  const ui = messages[locale];
+  const title = [ui.verb, ui.noun, "•", SITE_NAME].join(" ");
   return {
-    title: [ui.verb, ui.noun, "• Hookah Store"].join(" "),
+    title,
+    openGraph: {
+      title,
+      siteName: SITE_NAME,
+      images: SITE_OPEN_GRAPH_IMAGES,
+      type: "website",
+      locale: locale === "uk" ? "uk_UA" : "ru_UA",
+      url:
+        (process.env.NEXT_PUBLIC_BASE_URL || "https://hookahstore.com.ua") +
+        "/" +
+        locale +
+        "/game/assembly"
+    },
     robots: { index: false, follow: false, noarchive: true }
   };
 }

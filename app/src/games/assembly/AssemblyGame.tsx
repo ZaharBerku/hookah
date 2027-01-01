@@ -15,7 +15,7 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
       <svg className="definitions" width="0" height="0" aria-hidden="true">
         <defs>
           <filter
-            id="blueprint"
+            id="assembly-blueprint"
             x="-12%"
             y="-12%"
             width="124%"
@@ -41,16 +41,16 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
               <feMergeNode in="ink" />
             </feMerge>
           </filter>
-          <symbol id="check" viewBox="0 0 24 24">
+          <symbol id="assembly-check" viewBox="0 0 24 24">
             <path d="m5 12 4 4 10-10" />
           </symbol>
-          <symbol id="bulb" viewBox="0 0 24 24">
+          <symbol id="assembly-bulb" viewBox="0 0 24 24">
             <path d="M9 18h6m-5 3h4M9 15c0-2-4-3.2-4-7a7 7 0 1 1 14 0c0 3.8-4 5-4 7Zm3-1v-4m-2-2 2 2 2-2" />
           </symbol>
-          <symbol id="retry" viewBox="0 0 24 24">
+          <symbol id="assembly-retry" viewBox="0 0 24 24">
             <path d="M3 4v6h6M4 9a8.5 8.5 0 1 1 .8 8" />
           </symbol>
-          <symbol id="palette" viewBox="0 0 24 24">
+          <symbol id="assembly-palette" viewBox="0 0 24 24">
             <path d="M12 3a9 9 0 1 0 0 18c3.6 0-.6-6 4-6h2c5 0 4-12-6-12Z" />
             <path d="M7 10h.1M10 7h.1M15 8h.1M7.5 15h.1" strokeWidth="2.7" />
           </symbol>
@@ -63,17 +63,17 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
         <nav aria-label={ui.controls}>
           <button
             className="tool"
-            id="reset"
+            id="assembly-reset"
             aria-label={ui.reset}
             title={ui.reset}
           >
             <svg className="icon">
-              <use href="#retry" />
+              <use href="#assembly-retry" />
             </svg>
           </button>
           <button
             className="tool"
-            id="audio"
+            id="assembly-audio"
             aria-label={ui.audio}
             aria-pressed="false"
             title={ui.audio}
@@ -89,7 +89,7 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
           </button>
           <button
             className="tool"
-            id="help"
+            id="assembly-help"
             aria-label={ui.help}
             title={ui.help}
           >
@@ -106,13 +106,13 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
           </button>
         </nav>
       </div>
-      <div id="hud">
+      <div id="assembly-hud">
         <div className="stat" title={ui.time}>
           <svg className="icon clock" viewBox="0 0 24 24">
             <circle cx="12" cy="14" r="8" />
             <path d="M10 2h4m-2 0v3m7 2 1-1m-8 4v4l2 1" />
           </svg>
-          <time id="time" aria-label={ui.gameTime}>
+          <time id="assembly-time" aria-label={ui.gameTime}>
             00:00.0
           </time>
         </div>
@@ -133,60 +133,64 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
             <i></i>
           </div>
           <span>
-            <b id="count">0</b> / 6
+            <b id="assembly-count">0</b> / 6
           </span>
         </div>
         <div className="stat" title={ui.best}>
           <svg className="icon trophy" viewBox="0 0 24 24">
             <path d="M7 3h10v5c0 4-2 6-5 7-3-1-5-3-5-7ZM12 15v4m-4 2h8M7 5H3v1c0 4 2 5 5 5m9-6h4v1c0 4-2 5-5 5" />
           </svg>
-          <span id="best" aria-label={ui.personal}>
+          <span id="assembly-best" aria-label={ui.personal}>
             --:--.-
           </span>
         </div>
       </div>
-      <section id="play" aria-label={ui.play}>
-        <div id="stage">
+      <section id="assembly-play" aria-label={ui.play}>
+        <div id="assembly-stage">
           <div className="aura"></div>
           <div className="podium">
             <div></div>
           </div>
-          <div id="model" role="img" aria-label={ui.outline}>
-            <svg id="layers" viewBox="0 0 600 760" role="presentation"></svg>
+          <div id="assembly-model" role="img" aria-label={ui.outline}>
+            <svg
+              id="assembly-layers"
+              viewBox="0 0 600 760"
+              role="presentation"
+            ></svg>
           </div>
         </div>
-        <div id="parts" role="group" aria-label={ui.parts}></div>
-        <div id="actions">
+        <div id="assembly-parts" role="group" aria-label={ui.parts}></div>
+        <div id="assembly-actions">
           <div className="instruction">
-            <svg className="icon" id="touch" viewBox="0 0 32 32">
+            <svg className="icon" id="assembly-touch" viewBox="0 0 32 32">
               <path d="M8 21c-1.7-3 1.7-5.7 4-3l2 2V10a2 2 0 0 1 4 0v6-1a2 2 0 0 1 4 .3v1a2 2 0 0 1 4 .6v5.5C26 27 23 29 19 29h-2c-3 0-5-1.5-6.5-4ZM9.5 14a7 7 0 1 1 12-1.5" />
             </svg>
-            <div id="copy" role="status">
-              <strong id="headline" hidden></strong>
-              <span id="message">{ui.message}</span>
+            <div id="assembly-copy" role="status">
+              <strong id="assembly-headline" hidden></strong>
+              <span id="assembly-message">{ui.message}</span>
             </div>
           </div>
-          <button id="hint" className="action">
+          <button id="assembly-hint" className="action">
             <svg className="icon">
-              <use href="#bulb" />
+              <use href="#assembly-bulb" />
             </svg>
             <span>{ui.hint}</span>
           </button>
-          <button id="again" className="action primary" hidden>
+          <button id="assembly-again" className="action primary" hidden>
             <svg className="icon">
-              <use href="#retry" />
+              <use href="#assembly-retry" />
             </svg>
             {ui.again}
           </button>
         </div>
       </section>
-      <dialog id="rules" aria-labelledby="rules-title">
+      <dialog id="assembly-rules" aria-labelledby="assembly-rules-title">
         <button className="tool close" aria-label={ui.close}>
           <svg className="icon" viewBox="0 0 24 24">
             <path d="m6 6 12 12M6 18 18 6" />
           </svg>
         </button>
-        <h2 id="rules-title">{ui.help}</h2>
+        <h2 id="assembly-rules-title">{ui.help}</h2>
         <p>
           {ui.goal} <b>{ui.first}</b> {ui.move}
         </p>
@@ -195,11 +199,11 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
           {ui.clock} <b>{ui.seconds}</b>. {ui.free}
         </p>
         <p>{ui.finish}</p>
-        <button className="action primary" id="resume">
+        <button className="action primary" id="assembly-resume">
           {ui.resume}
         </button>
       </dialog>
-      <div id="part" hidden>
+      <div id="assembly-part" hidden>
         <button className="piece" type="button">
           <span className="preview" aria-hidden="true">
             <svg className="piece-art" preserveAspectRatio="xMidYMid meet">
@@ -209,7 +213,7 @@ export default function AssemblyGame({ ui }: { ui: typeof messages }) {
           <span className="label"></span>
           <span className="badge">
             <svg className="icon">
-              <use href="#check" />
+              <use href="#assembly-check" />
             </svg>
           </span>
         </button>

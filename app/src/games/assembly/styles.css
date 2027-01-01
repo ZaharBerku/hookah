@@ -74,19 +74,19 @@
 }
 
 #assembly-game .tool,
-#assembly-game #hud,
+#assembly-game #assembly-hud,
 #assembly-game .stat,
 #assembly-game .progress,
 #assembly-game .meter,
 #assembly-game .action,
-#assembly-game #actions,
+#assembly-game #assembly-actions,
 #assembly-game .instruction,
 #assembly-game .badge {
   display: flex;
   align-items: center;
 }
 #assembly-game dialog h2,
-#assembly-game #headline {
+#assembly-game #assembly-headline {
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.2;
@@ -106,14 +106,14 @@
   width: 45px;
   height: 45px;
 }
-#assembly-game #help .icon {
+#assembly-game #assembly-help .icon {
   stroke-width: 2.4;
 }
 #assembly-game [aria-pressed="false"] .unmuted,
 #assembly-game [aria-pressed="true"] .muted {
   display: none;
 }
-#assembly-game #hud {
+#assembly-game #assembly-hud {
   justify-content: center;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -154,7 +154,7 @@
 #assembly-game .meter .on {
   background: var(--primary);
 }
-#assembly-game #play {
+#assembly-game #assembly-play {
   width: min(100%, 124dvh, 1240px);
   margin: auto;
   height: 100%;
@@ -166,13 +166,13 @@
   justify-content: center;
   position: relative;
 }
-#assembly-game #stage {
+#assembly-game #assembly-stage {
   border-radius: 14px;
   overflow: visible;
   background: radial-gradient(ellipse at 50% 90%, #59412c 0%, transparent 51%),
     radial-gradient(ellipse at 50% 35%, #383737, #1c1c21 75%);
 }
-#assembly-game #stage:before {
+#assembly-game #assembly-stage:before {
   border-radius: inherit;
   content: "";
   position: absolute;
@@ -181,7 +181,7 @@
   background-size: 20px 20px;
   mask-image: linear-gradient(to bottom, black, transparent 92%);
 }
-#assembly-game #stage {
+#assembly-game #assembly-stage {
   grid-area: 1/2/4/3;
   position: relative;
   isolation: isolate;
@@ -190,7 +190,7 @@
   justify-content: center;
   pointer-events: none;
 }
-#assembly-game #model {
+#assembly-game #assembly-model {
   position: relative;
   aspect-ratio: 600/760;
   height: 94%;
@@ -199,7 +199,7 @@
   align-self: end;
   margin-bottom: 4.6dvh;
 }
-#assembly-game #layers {
+#assembly-game #assembly-layers {
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -242,7 +242,7 @@
   background: radial-gradient(ellipse, #0009, transparent 68%);
 }
 #assembly-game .ghost {
-  filter: url(#blueprint);
+  filter: url(#assembly-blueprint);
   opacity: 0.86;
   transition: opacity 0.2s;
 }
@@ -263,7 +263,7 @@
   background: currentColor;
   z-index: 6;
 }
-#assembly-game #parts {
+#assembly-game #assembly-parts {
   display: contents;
 }
 #assembly-game .piece {
@@ -381,7 +381,7 @@
   overflow: visible;
   filter: drop-shadow(0 6px 15px #03021c99);
 }
-#assembly-game #actions {
+#assembly-game #assembly-actions {
   grid-area: 4/1/5/4;
   gap: clamp(16px, 2.5vw, 40px);
   justify-content: center;
@@ -393,24 +393,24 @@
   font-size: clamp(1rem, 1.95dvh, 1.3rem);
   color: var(--ink);
 }
-#assembly-game #touch {
+#assembly-game #assembly-touch {
   color: var(--accent);
   font-size: 1.23em;
 }
-#assembly-game #message {
+#assembly-game #assembly-message {
   display: block;
   text-wrap: balance;
 }
-#assembly-game #copy[data-tone="error"] {
+#assembly-game #assembly-copy[data-tone="error"] {
   color: #ff8791;
 }
-#assembly-game #copy[data-tone="tip"] {
+#assembly-game #assembly-copy[data-tone="tip"] {
   color: var(--accent);
 }
-#assembly-game #copy[data-tone="good"] {
+#assembly-game #assembly-copy[data-tone="good"] {
   color: var(--accent);
 }
-#assembly-game #headline {
+#assembly-game #assembly-headline {
   font-size: clamp(1.5rem, 3.8dvh, 2.9rem);
   display: block;
   color: var(--accent);
@@ -485,7 +485,7 @@
   width: 40px;
   height: 40px;
 }
-#assembly-game #resume {
+#assembly-game #assembly-resume {
   width: 100%;
   margin-top: 24px;
 }
@@ -497,10 +497,10 @@
   #assembly-game .piece {
     font-size: 0.9rem;
   }
-  #assembly-game #play {
+  #assembly-game #assembly-play {
     width: 100%;
   }
-  #assembly-game #model {
+  #assembly-game #assembly-model {
     margin-bottom: 4dvh;
   }
 }
@@ -515,7 +515,7 @@
     gap: 1dvh;
   }
 
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     font-size: clamp(0.86rem, 3.6vw, 1.25rem);
     gap: 2.5vw;
   }
@@ -535,7 +535,7 @@
     width: 2.1vw;
     height: 9px;
   }
-  #assembly-game #play {
+  #assembly-game #assembly-play {
     grid-template-rows: minmax(0, 1fr) auto repeat(
         2,
         clamp(71px, 13.1dvh, 160px)
@@ -543,10 +543,10 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 1.05dvh 2.1vw;
   }
-  #assembly-game #stage {
+  #assembly-game #assembly-stage {
     grid-area: 1/1/2/4;
   }
-  #assembly-game #model {
+  #assembly-game #assembly-model {
     height: 95%;
     margin-bottom: 2.8dvh;
   }
@@ -554,7 +554,7 @@
     width: min(88%, 36dvh);
     height: 11.5%;
   }
-  #assembly-game #actions {
+  #assembly-game #assembly-actions {
     grid-area: 2/1/3/4;
     justify-content: space-between;
     gap: 2vw;
@@ -565,16 +565,16 @@
     font-size: clamp(0.89rem, 3.8vw, 1.1rem);
     line-height: 1.27;
   }
-  #assembly-game #message {
+  #assembly-game #assembly-message {
     text-wrap: pretty;
   }
-  #assembly-game #touch {
+  #assembly-game #assembly-touch {
     display: none;
   }
-  #assembly-game #headline {
+  #assembly-game #assembly-headline {
     font-size: min(5.3vw, 2.7dvh);
   }
-  #assembly-game.finished #message {
+  #assembly-game.finished #assembly-message {
     font-size: 0.82rem;
   }
   #assembly-game .action {
@@ -644,7 +644,7 @@
     padding-bottom: 1.5dvh;
     gap: 1dvh;
   }
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     font-size: 0.86rem;
   }
   #assembly-game .tool {
@@ -652,7 +652,7 @@
     height: 36px;
     font-size: 0.94rem;
   }
-  #assembly-game #play {
+  #assembly-game #assembly-play {
     width: min(100%, 140dvh);
     gap: 1.5dvh 0;
   }
@@ -668,29 +668,29 @@
     height: 17px;
     font-size: 0.65rem;
   }
-  #assembly-game #actions {
+  #assembly-game #assembly-actions {
     padding: 0;
     min-height: 40px;
     gap: 12px;
   }
-  #assembly-game #hint,
-  #assembly-game #again {
+  #assembly-game #assembly-hint,
+  #assembly-game #assembly-again {
     font-size: 0.85rem;
     padding: 8px 13px;
   }
   #assembly-game .instruction {
     font-size: 0.85rem;
   }
-  #assembly-game #touch {
+  #assembly-game #assembly-touch {
     display: none;
   }
-  #assembly-game #headline {
+  #assembly-game #assembly-headline {
     font-size: 1.25rem;
   }
-  #assembly-game #model {
+  #assembly-game #assembly-model {
     margin-bottom: 4.5dvh;
   }
-  #assembly-game.finished #message {
+  #assembly-game.finished #assembly-message {
     font-size: 0.75rem;
   }
 }
@@ -704,14 +704,14 @@
   #assembly-game .piece:nth-child(n) {
     border-radius: 9px;
   }
-  #assembly-game #stage {
+  #assembly-game #assembly-stage {
     border-radius: 12px;
   }
-  #assembly-game #headline {
+  #assembly-game #assembly-headline {
     white-space: normal;
     font-size: min(4.6vw, 2.3dvh);
   }
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     padding: 0;
   }
   #assembly-game .podium {
@@ -719,7 +719,7 @@
   }
 }
 @media (max-height: 580px) and (orientation: landscape) {
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     padding: 0;
   }
   #assembly-game .action {
@@ -789,10 +789,10 @@ body:has(#assembly-game) [data-store-header] > canvas {
     grid-template-rows: auto minmax(0, 1fr);
   }
   #assembly-game .toolbar,
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     grid-area: 1/1;
   }
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     justify-self: center;
     gap: 4px;
     font-size: 12px;
@@ -803,7 +803,7 @@ body:has(#assembly-game) [data-store-header] > canvas {
   #assembly-game .meter {
     display: none;
   }
-  #assembly-game #play {
+  #assembly-game #assembly-play {
     width: 100%;
     gap: 4px 0;
   }
@@ -821,7 +821,7 @@ body:has(#assembly-game) [data-store-header] > canvas {
     width: 34px;
     height: 34px;
   }
-  #assembly-game #model {
+  #assembly-game #assembly-model {
     height: 90%;
     margin-bottom: 4%;
   }
@@ -834,11 +834,20 @@ body:has(#assembly-game) [data-store-header] > canvas {
 }
 @media (max-width: 540px) and (orientation: landscape) {
   #assembly-game .toolbar,
-  #assembly-game #hud {
+  #assembly-game #assembly-hud {
     grid-area: auto;
   }
   #assembly-game {
     grid-template-rows: auto auto 1fr;
     min-height: 300px;
+  }
+}
+@media (max-width: 767px) and (orientation: landscape) and (max-height: 380px) {
+  body:has(#assembly-game) nav.fixed.bottom-0 {
+    position: static;
+  }
+  #assembly-game {
+    height: calc(100dvh - 81px - env(safe-area-inset-bottom));
+    min-height: 200px;
   }
 }

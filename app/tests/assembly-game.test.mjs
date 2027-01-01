@@ -98,6 +98,8 @@ test("both standalone game pages render localized controls and opt out of indexi
     const metadata = await page.generateMetadata(props);
     assert.equal(metadata.robots.index, false);
     assert.ok(metadata.title.startsWith(verb));
+    assert.equal(metadata.openGraph.title, metadata.title);
+    assert.ok(metadata.openGraph.url.endsWith("/" + locale + "/game/assembly"));
     const html = renderToStaticMarkup(await page.default(props));
     assert.ok(html.includes("<span>" + verb + "</span>"));
     assert.ok(html.includes('aria-label="' + help + '"'));

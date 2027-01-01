@@ -13,7 +13,7 @@ import {
 export function mountGame(root, ui) {
   const controller = new AbortController();
   const { signal } = controller;
-  const $ = (id) => root.querySelector("#" + id);
+  const $ = (id) => root.querySelector("#assembly-" + id);
   const svgNS = "http://www.w3.org/2000/svg";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const initialMessage = ui.message;
@@ -207,7 +207,9 @@ export function mountGame(root, ui) {
     for (const [id, p] of piecesById) {
       p.card.disabled = false;
       p.card.setAttribute("aria-label", ui.color + " · " + ui.labels[id]);
-      p.card.querySelector(".badge use").setAttribute("href", "#palette");
+      p.card
+        .querySelector(".badge use")
+        .setAttribute("href", "#assembly-palette");
       p.layer.style.pointerEvents = "visiblePainted";
       p.layer.style.cursor = "pointer";
     }
@@ -304,13 +306,16 @@ export function mountGame(root, ui) {
   }
   function cancelDrag() {
     if (!drag) return;
-    const { button, pointer, clone } = drag;
+    const { id, button, pointer, clone } = drag;
     drag = null;
     if (button.hasPointerCapture(pointer))
       button.releasePointerCapture(pointer);
     button.classList.remove("drag-origin");
     clone?.remove();
-    if (clone) highlight(null);
+    if (clone) {
+      suppressClick = id;
+      highlight(null);
+    }
   }
   function onPointerDown(e, id) {
     if (drag || !e.isPrimary || e.button !== 0) return;
@@ -351,7 +356,6 @@ export function mountGame(root, ui) {
     const rect = clone?.getBoundingClientRect();
     cancelDrag();
     if (!clone) return;
-    suppressClick = id;
     if (closeEnough(id, e.clientX, e.clientY)) connect(id, rect);
     else show(ui.drop, "tip", 1550);
   }
@@ -417,7 +421,9 @@ export function mountGame(root, ui) {
       p.card.disabled = false;
       p.card.classList.remove("placed");
       p.card.removeAttribute("aria-label");
-      p.card.querySelector(".badge use").setAttribute("href", "#check");
+      p.card
+        .querySelector(".badge use")
+        .setAttribute("href", "#assembly-check");
       setHue(p, round);
       $("parts").appendChild(p.card);
     }
@@ -446,7 +452,16 @@ export function mountGame(root, ui) {
   $("resume").addEventListener("click", () => $("rules").close(), { signal });
   $("rules").addEventListener("close", syncPause, { signal });
   $("hint").addEventListener("click", hint, { signal });
-  $("again").addEventListener("click", () => reset(), { signal });
+  $("again").addEventListener(
+    "click",
+    () => {
+      const keyboard = $("again").matches(":focus-visible");
+      reset();
+      if (keyboard)
+        piecesById.get(order[0]).card.focus({ preventScroll: true });
+    },
+    { signal }
+  );
   $("reset").addEventListener("click", () => reset(), { signal });
   document.addEventListener("visibilitychange", syncPause, { signal });
   document.addEventListener(

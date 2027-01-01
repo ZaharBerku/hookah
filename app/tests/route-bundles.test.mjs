@@ -13,7 +13,14 @@ const MARKERS = {
   zod: "ZodError",
   "rc-slider": "rc-slider"
 };
+const gamePage = "/[locale]/game/assembly/page";
 const ROUTES = {
+  [gamePage]: {
+    without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"]
+  },
+  "/[locale]/hookah/page": { without: [] },
+  "/[locale]/hookah/[brand]/[hookahId]/page": { without: [] },
+  "/[locale]/cart/page": { without: [] },
   "/[locale]/page": {
     without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"]
   },
@@ -107,6 +114,16 @@ test("each route loads only the heavy libraries it renders", (t) => {
       .filter((file) => file.endsWith(".js"))
       .map((file) => readFileSync(join(buildDir, file), "utf8"))
       .join("\n");
+    for (const marker of [
+      "hookah-store:assembly:record:v1",
+      "/games/assembly/pieces.svg"
+    ]) {
+      assert.equal(
+        code.includes(marker),
+        route === gamePage,
+        route + " game asset " + marker
+      );
+    }
     for (const library of expected.without) {
       assert.equal(
         code.includes(MARKERS[library]),

@@ -58,7 +58,13 @@ const mountField = (options) => {
     });
     return found;
   };
-  return { view, reported };
+  return {
+    view,
+    reported,
+    replaceOptions: (next) => {
+      options = next;
+    }
+  };
 };
 
 test("text dropped by a click outside the list is dropped for the form too", () => {
@@ -81,4 +87,25 @@ test("a chosen option survives a click outside the list", () => {
   field.view().backdrop.onClick();
   assert.equal(field.view().input.value, "Kyiv");
   assert.deepEqual(field.reported, []);
+});
+
+test("a highlighted leading card stays selected when product results arrive", () => {
+  const options = [
+    { label: "№ 000", value: "/game/assembly", content: "Card" }
+  ];
+  const field = mountField(options);
+  globalThis.document = { getElementById: () => null };
+  try {
+    field.view().input.onFocus();
+    field.view().input.onKeyDown({ key: "ArrowDown", preventDefault() {} });
+    field.view();
+    field.replaceOptions([...options, { label: "Product", value: "/product" }]);
+    field.view();
+    assert.equal(field.view().options[0]["aria-selected"], true);
+    field.replaceOptions([{ label: "Product", value: "/product" }]);
+    field.view();
+    assert.equal(field.view().options[0]["aria-selected"], false);
+  } finally {
+    delete globalThis.document;
+  }
 });

@@ -7,10 +7,10 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const element = (type, props) => ({ type, props });
 
-const renderSheet = () => {
+const renderSheet = (push = () => {}) => {
   const runner = createHookRunner();
   const { SearchSheet } = createLoader({
-    react: runner.react,
+    react: { ...runner.react, lazy: () => "LazyCard" },
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
     "next-intl": { useTranslations: () => (key) => key },
     "@/componets/atoms": { Icon: "Icon", Modal: "Modal" },
@@ -22,7 +22,7 @@ const renderSheet = () => {
       writeRecentSearches: () => {}
     },
     "@/lib/storefrontAnalytics": { trackSearch: () => {} },
-    "@/utils/navigation": { Link: "Link", useRouter: () => ({ push() {} }) },
+    "@/utils/navigation": { Link: "Link", useRouter: () => ({ push }) },
     "../MainSearch/useProductSearch": {
       useProductSearch: () => ({
         data: [],
@@ -230,4 +230,27 @@ test("the keyboard inset is the part of the layout hidden below the visible area
     height: 369
   });
   assert.equal(visibleArea({ ...open, scale: 2 }), null);
+});
+
+test("only the secret query submits from the mobile keyboard", () => {
+  const paths = [];
+  const render = renderSheet((path) => paths.push(path));
+  for (const value of ["1000", "0000", "00", "0 00", " 000 "]) {
+    render()
+      .find((node) => node.type === "input")
+      .props.onChange({ target: { value } });
+    const nodes = render();
+    const card = nodes.find((node) => node.type.name === "SecretArticleLink");
+    const secret = card?.type(card.props);
+    assert.equal(Boolean(secret), value.trim() === "000");
+    if (secret) {
+      assert.ok(!nodes.some((node) => node.props.children === "nothingFound"));
+      assert.equal(secret.props.href, "/game/assembly");
+      assert.equal(secret.props.prefetch, false);
+    }
+    nodes
+      .find((node) => node.type === "form")
+      .props.onSubmit({ preventDefault() {} });
+  }
+  assert.deepEqual(paths, ["/search?search=000"]);
 });

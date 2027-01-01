@@ -142,19 +142,34 @@ for (const locale of locales)
     );
   });
 
-test("the article list asks for the guide of an article and the newest first", () => {
-  const { GET_ARTICLES_QUERY } = createLoader({})(
-    resolve(src, "query/article.ts")
+const { GET_ARTICLES_QUERY, GET_ARTICLE_BY_SLUG_QUERY } = createLoader({})(
+  resolve(src, "query/article.ts")
+);
+const articlesField = (query, operation) =>
+  query.definitions.find(
+    ({ kind, name }) =>
+      kind === "OperationDefinition" && name.value === operation
+  ).selectionSet.selections[0];
+const select = (field, name) =>
+  field.selectionSet.selections.find((child) => child.name?.value === name);
+
+for (const [query, operation] of [
+  [GET_ARTICLES_QUERY, "GetArticles"],
+  [GET_ARTICLE_BY_SLUG_QUERY, "GetArticleBySlug"]
+])
+  test(`${operation} asks for the guide of an article`, () => {
+    const field = articlesField(query, operation);
+    assert.ok(select(select(select(field, "data"), "attributes"), "guide"));
+  });
+
+test("the article list asks for the newest first", () => {
+  const sort = articlesField(GET_ARTICLES_QUERY, "GetArticles").arguments.find(
+    ({ name }) => name.value === "sort"
   );
-  const [list] = GET_ARTICLES_QUERY.definitions[0].selectionSet.selections;
-  const sort = list.arguments.find(({ name }) => name.value === "sort");
   assert.deepEqual(
     sort.value.values.map(({ value }) => value),
     ["publishedOn:desc", "slug:asc"]
   );
-  const select = (field, name) =>
-    field.selectionSet.selections.find((child) => child.name.value === name);
-  assert.ok(select(select(select(list, "data"), "attributes"), "guide"));
 });
 
 test("a blog of guides only has no empty second section", async () => {

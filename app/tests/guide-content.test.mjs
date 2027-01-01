@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { test } from "node:test";
 
+import { SAME_WORDS } from "./support/guide-same-words.mjs";
 import { guideLocales, guideText, readGuide } from "./support/guide-texts.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -277,20 +278,25 @@ for (const id of GUIDE_IDS) {
 }
 
 const TEXT_ATTRIBUTES =
-  /(\s(?:aria-label|aria-valuetext|title|alt|placeholder|data-label))="[^"]*"/g;
+  /(\s(?:aria-label|aria-valuetext|title|alt|placeholder|data-label))="([^"]*)"/g;
 const placeholders = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join();
+const withoutWords = (text) =>
+  text.replace(/&nbsp;/g, " ").trim() ? `text ${placeholders(text)}` : "";
 
 /** The fragment without its words: tags, attributes and the places of the texts. */
 const skeleton = (html, locale) =>
   html.split(/(<[^>]*>)/).map((part) => {
     if (part.startsWith("<"))
       return part
-        .replace(TEXT_ATTRIBUTES, '$1=""')
+        .replace(
+          TEXT_ATTRIBUTES,
+          (_, name, value) => `${name}="${withoutWords(value)}"`
+        )
         .replace(new RegExp(`(\\shref)="/${locale}(?=[/"])`), '$1="/');
-    return part.trim() ? `text ${placeholders(part)}` : part;
+    return withoutWords(part) || part;
   });
 
-/** The data without its words: keys, lengths, types, and the values that are names for the script. */
+/** The data without its words: keys, lengths, types, blank strings, and the values that are names for the script. */
 const shape = (value, locale) => {
   if (Array.isArray(value)) return value.map((item) => shape(item, locale));
   if (value && typeof value === "object")
@@ -302,7 +308,38 @@ const shape = (value, locale) => {
   const links = [...value.matchAll(/\]\(([^)]*)\)/g)].map(([, href]) =>
     href.replace(new RegExp(`^/${locale}(?=/|$)`), "")
   );
-  return `text ${placeholders(value)} ${links}`;
+  return `${withoutWords(value)} ${links}`;
+};
+
+const stringsOf = (value) =>
+  typeof value === "string"
+    ? [value]
+    : Object.values(value ?? {}).flatMap(stringsOf);
+const textsOf = ({ html, data }) => [
+  ...html
+    .split(/(<[^>]*>)/)
+    .flatMap((part) =>
+      part.startsWith("<")
+        ? [...part.matchAll(/="([^"]*)"/g)].map(([, value]) => value)
+        : part
+    ),
+  ...stringsOf(data)
+];
+
+const wordsOf = (text) =>
+  text.replace(/(?:&nbsp;|\{\w+\}|[\d,\s])+/g, " ").trim();
+
+/** Cyrillic texts that both languages have in the same place and that are not known as common to both. */
+const untranslated = (ru, uk) => {
+  const original = textsOf(uk).map(wordsOf);
+  return textsOf(ru)
+    .map(wordsOf)
+    .filter(
+      (words, index) =>
+        words === original[index] &&
+        /\p{Script=Cyrillic}/u.test(words) &&
+        !SAME_WORDS.has(words)
+    );
 };
 
 const textAndData = (id, locale) => {
@@ -319,12 +356,19 @@ for (const id of GUIDE_IDS) {
     for (const file of ["ru.html", "ru.json"])
       assert.doesNotMatch(readGuide(id, file), /[іїєґ]/iu, file);
   });
+
+  test(`${id}: a text that is the same in both languages is valid in both`, () => {
+    assert.deepEqual(
+      untranslated(textAndData(id, "ru"), textAndData(id, "uk")),
+      []
+    );
+  });
 }
 
-test("the comparison of languages sees one changed tag, attribute, address, key or name", () => {
+test("the comparison of languages sees one changed tag, attribute, address, key or name and a lost text", () => {
   const html =
     '<p class="a" title="Word"><a href="/uk/coal">Word {n}</a></p><br>';
-  const data = { steps: [{ part: "hose", title: "Word {n}" }] };
+  const data = { steps: [{ part: "hose", title: "Word {n}", note: "Word" }] };
   const same =
     '<p class="a" title="Other"><a href="/ru/coal">Or {n}</a></p><br>';
   assert.deepEqual(skeleton(same, "ru"), skeleton(html, "uk"));
@@ -334,6 +378,8 @@ test("the comparison of languages sees one changed tag, attribute, address, key 
     same.replace('class="a"', 'class="b"'),
     same.replace(' class="a"', ""),
     same.replace("title=", "alt="),
+    same.replace('title="Other"', 'title=""'),
+    same.replace('title="Other"', 'title=" "'),
     same.replace("/ru/coal", "/uk/coal"),
     same.replace("/ru/coal", "/ru/bong"),
     same.replace("{n}", "{m}"),
@@ -341,14 +387,16 @@ test("the comparison of languages sees one changed tag, attribute, address, key 
   ])
     assert.notDeepEqual(skeleton(changed, "ru"), skeleton(html, "uk"), changed);
 
-  const step = { part: "hose", title: "Other {n}" };
+  const step = { part: "hose", title: "Other {n}", note: "Other" };
   assert.deepEqual(shape({ steps: [step] }, "ru"), shape(data, "uk"));
   for (const changed of [
     { steps: [] },
     { steps: [step, step] },
     { steps: [{ ...step, part: "tray" }] },
-    { steps: [{ part: "hose" }] },
+    { steps: [{ part: "hose", title: "Other {n}" }] },
     { steps: [{ ...step, title: "Other" }] },
+    { steps: [{ ...step, note: "" }] },
+    { steps: [{ ...step, note: " " }] },
     { step: [step] }
   ])
     assert.notDeepEqual(
@@ -356,4 +404,14 @@ test("the comparison of languages sees one changed tag, attribute, address, key 
       shape(data, "uk"),
       JSON.stringify(changed)
     );
+});
+
+test("the check of untranslated texts reads text nodes, attributes and data", () => {
+  const guide = (words) => ({
+    html: `<p title="${words}">Чаша</p><p>${words}</p><p>1,5&nbsp;см</p>`,
+    data: { steps: [words, "{n} мл"] }
+  });
+  const uk = guide("Що робити");
+  assert.deepEqual(untranslated(guide("Что делать"), uk), []);
+  assert.deepEqual(untranslated(uk, uk), Array(3).fill("Що робити"));
 });

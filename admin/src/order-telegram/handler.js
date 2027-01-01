@@ -15,11 +15,13 @@ const { TelegramError, scrub } = require("../telegram/client");
 const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { isShippingNote, parseComment } = require("./commands");
+const { eventCommand, requiredSyntax, syntaxAllows } = require("./commands");
 const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
+const { handleReviewCallback, wakeShipmentReviews } = require("./shipment-reviews");
+const { manualWarnings } = require("./shipment-reviews.uk");
 const {
   LOSS_REPLIES,
   PAYMENT_REPLIES,
@@ -139,6 +141,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
   const answerStatus = async (orderId, messageId, result) => {
     await thumbsUp(messageId);
+    const reminder = manualWarnings[result.shipmentWarning];
+    if (reminder && trackingConfig(strapi).mode === "live") void reply(messageId, reminder, { privateReply: true });
     if (result.statusSet === STATUS.done) {
       const warning = await paymentWarning(orderId, STATUS.done);
       if (warning) await reply(messageId, warning);
@@ -163,18 +167,18 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     queueOrderReport(strapi, orderId);
     if (outcome === "payment") {
       await thumbsUp(messageId);
-      if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"));
+      if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"), { privateReply: true });
     }
-    if (await refreshPosts(orderId) && outcome === "payment") await reply(messageId, postFailed);
+    if (await refreshPosts(orderId) && outcome === "payment") await reply(messageId, postFailed, { privateReply: true });
   };
 
   const answerPayment = async (orderId, messageId, command, result) => {
     const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
-    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin);
-    if (refusal === "chooseRefund") return reply(messageId, PAYMENT_REPLIES.chooseRefund(result));
+    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin, { privateReply: true });
+    if (refusal === "chooseRefund") return reply(messageId, PAYMENT_REPLIES.chooseRefund(result), { privateReply: true });
     if (refusal) {
       const text = ["tooMuch", "abovePayment"].includes(refusal) ? PAYMENT_REPLIES[refusal](total) : PAYMENT_REPLIES[refusal];
-      return reply(messageId, text);
+      return reply(messageId, text, { privateReply: true });
     }
     const answer = result.returnedKop ? PAYMENT_REPLIES.returned(result)
       : notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
@@ -185,10 +189,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
   const answerLoss = async (orderId, messageId, result) => {
     const { outcome, refusal, amount, noStatus } = result;
-    if (outcome === "denied") return reply(messageId, LOSS_REPLIES.notAdmin);
+    if (outcome === "denied") return reply(messageId, LOSS_REPLIES.notAdmin, { privateReply: true });
     if (refusal) {
       const text = refusal === "tooMuch" ? LOSS_REPLIES.tooMuch(MAX_DELIVERY_LOSS) : LOSS_REPLIES[refusal];
-      return reply(messageId, text);
+      return reply(messageId, text, { privateReply: true });
     }
     const lines = [amount && LOSS_REPLIES.recorded(amount), noStatus && PAYMENT_REPLIES.noStatus];
     await settlePayment(orderId, messageId, outcome, lines, amount ? LOSS_REPLIES.postFailed : LOSS_REPLIES.clearFailed);
@@ -211,7 +215,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "committed";
   });
 
-  const handleCommand = async (orderId, comment, described, command, isEdit, shippingNote, context) => {
+  const handleCommand = async (orderId, comment, event, command, context) => {
+    const { described, isEdit, updateId, expected } = event;
     const { messageId, authorName, authorId } = described;
     const payment = command.type === "payment";
     const loss = isDeliveryLoss(command);
@@ -219,24 +224,18 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const failure = items ? REPLIES.itemsFailed : repliesOf(command).failed;
     const { redelivered } = comment;
     const admin = !comment.state?.outcome && await authorize(described, context, payment || !comment.created);
-    let refusingEdit = false;
     let result;
     try {
-      result = await context.commit(async (trx) => {
-        if (payment && admin && !hasDecision(comment) && await context.editedOnRetry(trx)) {
-          refusingEdit = true;
-          const refused = await refuseEditedCommand(strapi, trx, comment, admin);
-          return { outcome: "note", refusal: refused ? "edited" : null };
-        }
-        return runOrderCommand(strapi, orderId, {
-          comment, command, admin, isEdit, shippingNote,
-          author: { authorName, authorId, commentMessageId: messageId, at: now() },
-          matchesPost: (current) => linesMatchPost(strapi, current),
-        });
-      });
+      result = await context.commit(() => runOrderCommand(strapi, orderId, {
+        comment, command, admin, isEdit,
+        submission: !isEdit && comment.state?.unchangedStatus && comment.text === described.text
+          ? { at: described.sentAt.getTime(), updateId, expected } : null,
+        author: { authorName, authorId, commentMessageId: messageId, at: now() },
+        matchesPost: (current) => linesMatchPost(strapi, current),
+      }));
+      if (!result) return "queued";
     } catch (error) {
-      if (error instanceof LostClaim || shippingNote) throw error;
-      if (refusingEdit) throw new Error("Could not save the edited command refusal");
+      if (error instanceof LostClaim) throw error;
       const action = items ? "items were" : loss ? "delivery loss was" : payment ? "payment was" : "status was";
       strapi.log.error(`Order ${orderId} ${action} not changed or confirmation failed for comment ${messageId}: ${errorText(error)}`);
       if (await context.notify()) await reply(messageId, failure, { privateReply: true });
@@ -249,22 +248,21 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       return "note";
     }
     if (verified === "missing") {
-      if (!shippingNote && await context.notify()) await reply(messageId, failure, { privateReply: true });
+      if (await context.notify()) await reply(messageId, failure, { privateReply: true });
       throw new Error("The order command was not committed");
     }
 
     const { outcome, repeated, refusal, problems, productProblems } = result;
-    if (payment && refusal === "edited") await reply(messageId, repliesOf(command).edited);
     if (outcome === "ignored" || outcome === "note") return outcome;
     if (outcome === "proposed") {
-      await reply(messageId, REPLIES.proposed);
+      await reply(messageId, REPLIES.proposed, { privateReply: true });
     } else if (outcome === "stale") {
-      await reply(messageId, REPLIES.stale, { privateReply: shippingNote });
+      await reply(messageId, REPLIES.stale, { privateReply: true });
     } else if (outcome === "failed") {
       const shortage = items
         ? command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage
         : REPLIES.outOfStock;
-      if (!repeated) await reply(messageId, result.shortage ? shortage : REPLIES.invalid, { privateReply: shippingNote });
+      if (!repeated) await reply(messageId, result.shortage ? shortage : REPLIES.invalid, { privateReply: true });
     } else if (loss) {
       await answerLoss(orderId, messageId, result);
     } else if (payment) {
@@ -272,13 +270,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     } else if (outcome === "duplicate" || repeated) {
       if (outcome === "duplicate" && items) await refreshPosts(orderId);
     } else if (outcome === "denied") {
-      await reply(messageId, REPLIES.notAdmin, { privateReply: shippingNote });
+      await reply(messageId, REPLIES.notAdmin, { privateReply: true });
     } else if (outcome === "rejected") {
       if (result.recovered) await refreshPosts(orderId);
       else {
-        const text = refusal === "closedNote" ? trackingReplies.closedNote : productProblems ? describeProductProblems(productProblems)
+        const text = productProblems ? describeProductProblems(productProblems)
           : problems?.length ? describeProblems(problems) : REPLIES[refusal] ?? REPLIES.noPositions;
-        await reply(messageId, text, { privateReply: shippingNote });
+        await reply(messageId, text, { privateReply: true });
       }
     } else if (outcome === "items") {
       await answerItems(orderId, messageId, command, result);
@@ -315,13 +313,16 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "note";
   };
 
-  const handleTracking = async (order, described, command, actor, isEdit, updateId, context) => {
+  const handleTracking = async (order, event, command, actor, context) => {
+    const { described, thread, isEdit, updateId, syntax } = event;
     const { messageId } = described;
     try {
       const orderId = order.id;
-      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" }, { updateId, check: context.check });
+      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" }, {
+        updateId, syntax, check: context.check,
+      });
       if (comment.ignored) return "ignored";
-      if (isEdit || hasDecision(comment)) return "note";
+      if (isEdit || hasDecision(comment) || !syntaxAllows(comment.state?.syntax, requiredSyntax(event))) return "note";
       if (comment.outdated || context.editedBeforeClaim) {
         return await handleEditedOriginal(order, comment, described, command, context);
       }
@@ -330,13 +331,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const unchecked = command.kind === "verify" && trackingConfig(strapi).mode === "live" &&
         !["waiting", "problem", "shipped", "done"].includes(refreshed?.outcome);
       const result = await context.commit(() => applyTracking(strapi, orderId, command, {
-        messageId, comment, actor, admin, now, unchecked,
+        messageId, threadId: thread, groupId: config.groupId, channelId: config.channelId,
+        comment, actor, admin, now, unchecked,
         matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
       }));
       if (!result) return "ignored";
       const verified = await checkReceipt(orderId, async () =>
         await trackingEvent(strapi, messageId) ? "confirmed" : "missing");
       if (verified === "missing") throw new Error("Missing tracking result");
+      if (result.outcome === "tracking" && command.kind === "confirm") wakeShipmentReviews(strapi, orderId);
       if (result.text) await reply(messageId, result.text, { privateReply: true });
       return result.outcome ?? "ignored";
     } catch (error) {
@@ -347,50 +350,50 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const handleComment = async (orderId, event, context) => {
-    const { described, isEdit, senderChatId, updateId, expected, tracking } = event;
+    const { described, isEdit, senderChatId, updateId, expected } = event;
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
       select: ["id", "orderStatus", "statusCommentId", "statusChangedAt", "cancelReason"],
     });
     if (!order) return "ignored";
-    const incoming = tracking ?? parseComment(described.text);
-    if ((isEdit || incoming?.type === "tracking" || isShippingNote(incoming, described.text)) &&
-      await trackingEvent(strapi, described.messageId)) {
+    const incoming = eventCommand(event);
+    if (await trackingEvent(strapi, described.messageId)) {
       return isEdit ? "note" : "duplicate";
     }
     if (incoming?.type === "tracking") {
       const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
-      return handleTracking(order, described, incoming, actor, isEdit, updateId, context);
+      return handleTracking(order, event, incoming, actor, context);
     }
-    const comment = await saveComment(strapi, order.id, described, { updateId, expected, check: context.check });
+    const comment = await saveComment(strapi, order.id, described, {
+      updateId, expected, unchangedStatus: event.unchangedStatus, syntax: event.syntax, check: context.check,
+    });
     if (comment.ignored) return "ignored";
     const { messageId } = described;
-    if (isEdit && (comment.outdated || Number(order.statusCommentId) !== messageId)) return "note";
-    const command = comment.text === described.text ? incoming : parseComment(comment.text);
+    if (!incoming || !syntaxAllows(comment.state?.syntax, requiredSyntax(event))) return "note";
+    if (isEdit && (event.unchangedStatus || comment.outdated || comment.state?.decision?.emptied ||
+      Number(order.statusCommentId) !== messageId)) return "note";
+    const sameText = comment.text === described.text;
+    const command = sameText ? incoming : eventCommand({ described: comment, syntax: comment.state?.syntax });
+    const unverifiedRepeat = sameText && !comment.state?.unchangedStatus && !hasDecision(comment);
     const editedStatus = incoming?.type === "status" &&
-      ((comment.outdated && command?.type !== "status") || !context.hasRequiredEdit(comment));
+      ((comment.outdated && (command?.type !== "status" || unverifiedRepeat)) || !context.hasRequiredEdit(comment));
     const editedCommand = ["items", "payment"].includes(incoming?.type) && (comment.outdated || context.editedBeforeClaim);
     if (!isEdit && (editedStatus || editedCommand)) {
       return handleEditedOriginal(order, comment, described, incoming, context);
     }
     if (command?.type === "tracking" || (isEdit && command?.type !== "status")) return "note";
-    if (comment.text !== described.text && [incoming?.type, command?.type].includes("payment")) {
+    if (!sameText && [incoming?.type, command?.type].includes("payment")) {
       return handleEditedPayment(order, comment);
     }
     if (!command || (comment.outdated && (command.type !== "status" || incoming?.type !== "status"))) return "note";
-    const shippingNote = isShippingNote(command, comment.text);
-    try {
-      return await handleCommand(orderId, comment, described, command, isEdit, shippingNote, context);
-    } catch (error) {
-      if (shippingNote && !(error instanceof LostClaim)) throw new Error("Could not process a shipping note");
-      throw error;
-    }
+    return handleCommand(orderId, comment, event, command, context);
   };
 
   const incoming = createIncoming(strapi, config, handleComment,
     (messageId) => reply(messageId, REPLIES.exhausted, { privateReply: true }));
 
   const handle = async (update) => {
+    if (update?.callback_query) return handleReviewCallback(strapi, update.callback_query, { client, config, checkAdmin });
     const message = update?.message ?? update?.edited_message;
     if (config.ready === false || !message || message.chat?.id !== config.groupId) return "ignored";
     if (strapi.db.inTransaction()) throw new Error("Order updates require a committed transaction");
@@ -411,6 +414,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
 
     const described = describeMessage(message, config.groupId, config.channelId);
+    if (update.edited_message) described.editedAt ??= described.sentAt;
     const botAuthor = message.from?.is_bot && !described.anonymous;
     if (botAuthor || (!described.text && !described.media)) return "ignored";
     if (![message.message_thread_id, message.message_id].every((id) => Number.isSafeInteger(id) && id > 0)) {
@@ -420,7 +424,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return incoming.submit({
       described, thread: message.message_thread_id, isEdit: !update.message,
       senderChatId: message.sender_chat?.id, updateId: update.update_id,
-    });
+    }, message);
   };
 
   return {

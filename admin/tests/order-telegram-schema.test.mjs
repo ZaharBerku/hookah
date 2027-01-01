@@ -11,6 +11,7 @@ const {
   ORDER_CHANGE_UID,
   ORDER_INCOMING_UID,
   ORDER_REFRESH_UID,
+  ORDER_SHIPMENT_REVIEW_UID,
   ORDER_COMMENT_UID,
   ORDER_POST_UID,
   ORDER_TELEGRAM_UIDS,
@@ -26,6 +27,7 @@ test("the Telegram collections have stable UIDs", () => {
   assert.equal(ORDER_COMMENT_UID, "api::order-comment.order-comment");
   assert.equal(ORDER_INCOMING_UID, "api::order-incoming.order-incoming");
   assert.equal(ORDER_REFRESH_UID, "api::order-refresh.order-refresh");
+  assert.equal(ORDER_SHIPMENT_REVIEW_UID, "api::order-shipment-review.order-shipment-review");
   assert.equal(ORDER_CHANGE_UID, "api::order-change.order-change");
   assert.deepEqual(ORDER_TELEGRAM_UIDS, [
     ORDER_POST_UID,
@@ -33,7 +35,20 @@ test("the Telegram collections have stable UIDs", () => {
     ORDER_CHANGE_UID,
     ORDER_INCOMING_UID,
     ORDER_REFRESH_UID,
+    ORDER_SHIPMENT_REVIEW_UID,
   ]);
+});
+
+test("shipment reviews have no routes or public attributes and one current binding per slot", () => {
+  const name = "order-shipment-review";
+  const schema = require(`../src/api/${name}/content-types/${name}/schema.json`);
+  assert.equal(schema.options.draftAndPublish, false);
+  for (const plugin of ["content-manager", "content-type-builder"]) {
+    assert.equal(schema.pluginOptions[plugin].visible, false);
+  }
+  for (const [field, attribute] of Object.entries(schema.attributes)) assert.equal(attribute.private, true, field);
+  for (const field of ["activeKey", "token"]) assert.equal(schema.attributes[field].column.unique, true);
+  assert.equal(existsSync(join(APP_DIR, "src/api", name, "routes")), false);
 });
 
 test("both collections keep one row each, without draft and publish", () => {

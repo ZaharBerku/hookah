@@ -140,7 +140,7 @@ const forms: Record<Key, Model> = {
 };
 const keys = Object.keys(forms) as Key[];
 const qty = (n: number) => Math.round(n * 100) / 100;
-const ukNumber = (n: number) =>
+const decimalComma = (n: number) =>
   String(Math.round(n * 10) / 10).replace(".", ",");
 const point = (x: number, y: number) => qty(x) + " " + qty(y);
 function radius(model: Model, z: number) {
@@ -683,7 +683,7 @@ function comparison(a: Key, b: Key, ml: number, unit: string) {
         ) + oval(w + 3, -level - 10, 2.8, 2.8, "#b8f0ff");
     }
     out += group(graphics, `transform="translate(${x} ${y}) scale(${dir} 1)"`);
-    const itemLabel = `<text class="level-number" text-anchor="middle" x="${x + dir * 78}" y="${yLine - 10}">${ukNumber(level / 10)} ${unit}</text>`;
+    const itemLabel = `<text class="level-number" text-anchor="middle" x="${x + dir * 78}" y="${yLine - 10}">${decimalComma(level / 10)} ${unit}</text>`;
     out += ml ? itemLabel : "";
   });
   return out;
@@ -893,7 +893,7 @@ export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
     missing('.game-link[href="#guess"]');
 
   const text = strings as Strings;
-  const cm = (mm: number) => ukNumber(mm / 10) + " " + text.centimetres;
+  const cm = (mm: number) => decimalComma(mm / 10) + " " + text.centimetres;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const narrow = window.matchMedia("(max-width:767px)");
   const state: {

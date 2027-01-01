@@ -107,6 +107,7 @@ test("product cards, gallery and thumbnails render no image optimizer URL", () =
     html(
       React.createElement(ArticleCard, {
         locale: "uk",
+        guideLabel: "Guide",
         article: {
           slug: "a",
           title: "A",

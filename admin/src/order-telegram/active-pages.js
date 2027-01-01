@@ -63,8 +63,17 @@ const buildActivePages = (channelId, orders) => {
     const post = Number.isSafeInteger(messageId) && messageId > 0 ? link(messageId, number) : number + " · " + ACTIVE_LIST.noPost;
     const status = Object.hasOwn(EMOJI_BY_STATUS, orderStatus) ? orderStatus : null;
     const progress = total ? ACTIVE_LIST.delivered(delivered, total) : ACTIVE_LIST.noTracking;
-    const detail = problem === "slots" ? ` ${registered}/${total}` : "";
-    const warning = problem ? "⚠️ " + ACTIVE_LIST.problems[problem] + detail : null;
+    const warnings = [];
+    const registeredCount = ` ${registered}/${total}`;
+    const explained = (problem === "slots" && order.replacement) ||
+      (problem === "mismatch" && !order.identity && (order.address || order.checking || order.mismatchSlots));
+    if (problem && !explained) warnings.push(ACTIVE_LIST.problems[problem] + (problem === "slots" ? registeredCount : ""));
+    if (order.identity && problem !== "mismatch") warnings.push(ACTIVE_LIST.problems.mismatch);
+    if (order.mismatchSlots) warnings.push(ACTIVE_LIST.mismatch(order.mismatchSlots));
+    if (order.address) warnings.push(ACTIVE_LIST.address(order.address));
+    if (order.checking) warnings.push(ACTIVE_LIST.checking(order.checking));
+    if (order.replacement) warnings.push(ACTIVE_LIST.replacement(order.replacement) + registeredCount);
+    const warning = warnings.length ? "⚠️ " + warnings.join(" · ") : null;
     const line = "\n" + [post, status, proposalLabel(order.proposalState), progress, warning].filter(Boolean).join(" · ");
     if (size === PAGE_SIZE || bodies.at(-1).length + line.length > TEXT_MAX - NAVIGATION_RESERVE) {
       bodies.push("");

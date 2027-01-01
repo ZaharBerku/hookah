@@ -262,10 +262,20 @@ test("an update in a rolled-back savepoint queues nothing while the outer transa
   assert.deepEqual(recorded, [{ sink: "recorder", orderId: kept.id, status: DONE }]);
 });
 
+test("free notes about a shipment, payment or cancellation queue no reports", async () => {
+  const order = await postedOrder();
+  for (const note of ["🚫 постачальник підвів", "📦 відправили", "💳 очікую оплату", "➖ 3 у резерві"]) {
+    assert.equal(await say(order, note), "note");
+  }
+  await settle();
+  assert.deepEqual(queuedOrderReports(strapi), []);
+  assert.deepEqual(recorded, []);
+});
+
 test("a status comment queues one report", async () => {
   const order = await postedOrder();
 
-  assert.equal(await say(order, "📦 відправили"), "changed");
+  assert.equal(await say(order, "📦"), "changed");
   await reportsReached(1);
 
   assert.deepEqual(reportsOf(order), [{ sink: "recorder", orderId: order.id, status: SHIPPED }]);
@@ -305,7 +315,7 @@ test("an item command that empties the order queues one report", async () => {
 test("a supplier-out cancel of the whole order queues one report", async () => {
   const order = await postedOrder();
 
-  assert.equal(await say(order, "🚫 постачальник підвів"), "changed");
+  assert.equal(await say(order, "🚫"), "changed");
   await reportsReached(1);
 
   assert.equal((await f.orderRow(order)).cancel_reason, REASON.supplierOut);

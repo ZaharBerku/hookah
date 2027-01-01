@@ -73,7 +73,7 @@ const command = (order, text, messageId = ++id) => applyTracking(strapi, order.i
 const propose = async (order, text, messageId) => {
   const result = await command(order, text, messageId);
   assert.equal(result.outcome, "pending");
-  return result.text.match(/confirm [a-f0-9]+$/)[0];
+  return result.text.match(/\n📦(👍 \d{15})$/u)[1];
 };
 const confirm = async (order, text) => {
   const result = await command(order, await propose(order, text));
@@ -182,7 +182,10 @@ test("a partial receipt queues one report and survives missing, linked and repea
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [key, null]);
   assert.deepEqual(reports, [order.id]);
-  for (const rows of [[transit], [row(first, 106), transit], [delivery, transit]]) {
+  for (const rows of [
+    [transit], [row(first, 106), transit], [row(first, 106, { Status: "Часткове повернення товару" }), transit],
+    [row(first, 9, { Status: "Відправлення отримано відправником" }), transit], [delivery, transit],
+  ]) {
     next();
     await poll(rows);
     assert.equal((await state(order)).shipments[0].collectedFor, key);
@@ -192,6 +195,60 @@ test("a partial receipt queues one report and survives missing, linked and repea
   await poll([row(first, 103), transit]);
   assert.equal((await state(order)).shipments[0].collectedFor, null);
   assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("carrier wording cannot grant new credit or revoke earlier cash and recipient confirmation", async () => {
+  const items = [];
+  for (const name of ["First", "Second"]) {
+    const { compositeId } = await f.createProduct({ name, price: 100, purchasePrice: 60 });
+    items.push({ compositeId, quantity: 1 });
+  }
+  const order = await f.createOrder(items, { phoneNumber: phone });
+  await f.orders().where({ id: order.id }).update({ created_at: placed });
+  await settle();
+  const first = number(), second = number();
+  await add(order, "1/2 " + first + ": 1");
+  await add(order, "2/2 " + second + ": 2");
+  strapi.orderReportClient = report.client;
+  const key = recipientKey(await recipient(order));
+  const hidden = row(first, 9, { PhoneRecipient: "", Status: "Посилку отримано" });
+  const partial = row(second, 9, { Status: "Відправлення отримано частково" });
+  const sender = row(second, 9, { Status: "Відправлення отримано відправником" });
+  await poll([hidden, sender]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [null, null]);
+  assert.deepEqual(report.calls, []);
+  await confirm(order, "verify 1 " + first);
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  await poll([hidden, partial]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [key, null]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(report.cell(sheet, "W2"), 40);
+  for (const fields of [
+    { Status: "Відправлення отримано частково" }, { Status: "Відправлення отримано відправником" },
+    { Status: "Відправлення повернуто" }, { Status: "Відмовився від отримання" },
+    { StatusCode: 106, Status: "Часткове повернення товару" }, { StatusCode: 106, Status: "Переадресовано" }, null,
+  ]) {
+    next();
+    await poll(fields ? [{ ...hidden, ...fields }, sender] : []);
+    const { shipments } = await state(order);
+    assert.deepEqual(shipments.map((item) => item.collectedFor), [key, null]);
+    assert.deepEqual(shipments.map((item) => item.positions), [[1], [2]]);
+    assert.equal(shipments[0].confirmedFor, key);
+    assert.equal((await progress(order)).delivered, 0);
+    assert.equal(report.cell(sheet, "I2"), "Частково");
+    assert.equal(report.cell(sheet, "W2"), 40);
+    assert.equal(await f.statusOf(order), PROCESSING);
+  }
+  next();
+  await poll([hidden, row(second, 11, { Status: "Грошовий переказ видано одержувачу.", Redelivery: 1 })]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([hidden, row(second, 11, { Status: "Відправлення отримано. Грошовий переказ видано одержувачу." })]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [key, key]);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.equal(report.cell(sheet, "I2"), "Так");
+  assert.equal(report.cell(sheet, "W2"), undefined);
 });
 
 test("repeated carrier outages keep one dated buyer observation without restoring operational evidence", async () => {
@@ -281,6 +338,22 @@ test("swapping the collected slot queues a report even when the count stays unch
   const key = recipientKey(await recipient(order));
   assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [null, key]);
   assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("a structured partial return on 106 reverses only its own collection and persists", async () => {
+  const { order, first, second, delivery, transit, reports } = await splitOrder();
+  const key = recipientKey(await recipient(order));
+  await poll([delivery, transit]);
+  next();
+  await poll([row(first, 106, { PartialReturnGoods: [{}] }), row(second, 10, { Status: "Грошовий переказ відправлено." })]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [null, key]);
+  next();
+  await poll([delivery, row(second)]);
+  const { shipments } = await state(order);
+  assert.deepEqual(shipments.map((item) => item.collectedFor), [null, key]);
+  assert.deepEqual(shipments.map((item) => item.carrier.stage), ["return", "delivered"]);
+  assert.deepEqual(reports, [order.id, order.id]);
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("an unregistered second slot blocks completion but not the first receipt", async () => {
@@ -633,7 +706,7 @@ test("partial collection and unsupported acceptance cannot ship or pay, and a pa
   for (const parcel of [
     row(ttn, 7, { Status: "Відправник створив накладну, але ще не надав до відправки" }),
     row(ttn, 9, { Status: "Відправлення отримано частково" }),
-    row(ttn, 106, { Status: "Часткове повернення товару" }), row(ttn, 9),
+    row(ttn, 106, { Status: "Часткове повернення товару", PartialReturnGoods: [{}] }), row(ttn, 9),
   ]) {
     assert.equal((await poll([parcel])).problem, 1);
     assert.equal(await f.statusOf(order), PROCESSING);
@@ -765,7 +838,7 @@ test("an unseen backstep or reopen pauses tracking even after a later forward co
   await poll([row(ttn)]);
   assert.equal((await progress(order)).problem, "manual");
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(await send("📦 resume", 502), "denied");
+  assert.equal(await send("📦▶️", 502), "denied");
   const stale = await propose(order, "resume");
   assert.equal(await send("✅"), "changed");
   assert.equal(await send("📦 resume"), "rejected");
@@ -776,9 +849,9 @@ test("an unseen backstep or reopen pauses tracking even after a later forward co
   await poll([row(ttn)]);
   assert.equal((await progress(order)).problem, "manual");
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(await send("📦 resume"), "pending");
+  assert.equal(await send("📦▶️"), "pending");
   const approval = telegram.calls.filter(({ method }) => method === "sendMessage").at(-1).params.text;
-  assert.equal(await send(approval.match(/📦 confirm [a-f0-9]+$/u)[0]), "tracking");
+  assert.equal(await send(approval.split("\n").at(-1)), "tracking");
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal(await send("📦 resume"), "rejected");
   assert.equal((await poll([row(ttn)])).done, 1);
@@ -1140,15 +1213,15 @@ test("a recipient confirmation asks the carrier first, so a daily-swept parcel c
   await scheduler.tick();
   assert.equal(requests, 0);
   const send = await threadFor(order);
-  assert.equal(await send(`📦 verify 1 ${ttn}`), "pending");
+  assert.equal(await send(`📦🔍 1 ${ttn}`), "pending");
   assert.equal(requests, 1);
-  const approval = telegram.calls.at(-1).params.text.match(/confirm [a-f0-9]+/)[0];
+  const approval = telegram.calls.at(-1).params.text.split("\n").at(-1);
   interrupted = true;
-  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  assert.equal(await send(`📦🔍 1 ${ttn}`), "rejected");
   assert.equal(requests, 2);
   await stopTracking(strapi);
   assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
-  assert.equal(await send("📦 " + approval), "tracking");
+  assert.equal(await send(approval), "tracking");
   assert.equal(requests, 2);
   assert.equal((await state(order)).shipments[0].confirmedFor, recipientKey(await recipient(order)));
 });
@@ -1273,6 +1346,38 @@ test("a rejected tracking commit does not announce a delivery", { skip: dialect 
     await f.db.raw("drop trigger reject_tracking on order_refreshes");
     await f.db.raw("drop function reject_tracking()");
   }
+});
+
+test("code 4 ships a direct parcel in a transit village without crediting collection", async () => {
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { address: "Київ", department: "Поштомат №12345" });
+  await settle();
+  const destination = { CityRecipient: "Київ", WarehouseRecipientNumber: "12345", WarehouseRecipient: "Поштомат №12345" };
+  await poll([row(ttn, 1, { ...destination, Status: "Відправлення отримано" })]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([row(ttn, 4, { ...destination, Status: "Відправлення у с. Зелене" })]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 1, delivered: 0, problem: null });
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.ok(!(await f.orderRow(order)).paid);
+  for (const [code, fields, accepted] of [
+    [4, { Status: "Нова пошта прийняла відправлення" }, 1],
+    [4, { Status: "Payment accepted" }, 1],
+    [4, { Status: "Відправлення отримано" }, 1],
+    [10, { Status: "Грошовий переказ відправлено.", RecipientDateTime: "" }, 0],
+    [11, { Status: "Грошовий переказ видано одержувачу.", OwnerDocumentType: "MoneyTransfer" }, 0],
+  ]) {
+    next();
+    await poll([row(ttn, code, { ...destination, ...fields })]);
+    assert.equal((await progress(order)).accepted, accepted);
+    assert.equal(await f.statusOf(order), SHIPPED);
+    assert.equal((await state(order)).shipments[0].collectedFor, null);
+    assert.ok(!(await f.orderRow(order)).paid);
+  }
+  next();
+  await poll([row(ttn, 9, { ...destination, Status: "Посилку отримано" })]);
+  assert.equal(await f.statusOf(order), DONE);
 });
 
 test("other recipient, two parcels use that phone, name and evidence across sync and progress", async () => {

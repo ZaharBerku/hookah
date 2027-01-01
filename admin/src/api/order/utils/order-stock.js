@@ -16,6 +16,8 @@ const { restorationProblems } = require("../../../order-portal/pricing");
 const { statusIntent, statusActor } = require("./order-status");
 const { missingStock, clearMissingStock } = require("../../../order-portal/changes");
 const { recordEdit, contactFields } = require("../../../order-portal/events");
+const { SHIPPING_FIELDS } = require("../../../order-portal/recipient");
+const { recipientKey } = require("../../../order-tracking/store");
 const { getTable, tableOf } = require("./order-tables");
 const {
   PRODUCT_UID, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
@@ -41,7 +43,7 @@ const getProductTable = (strapi) =>
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
     "documentId",
-    ...contactFields, "checkoutVersion", "revision", "contentRevision", "checkedRevision", "checkedAt", "checkedBy",
+    ...SHIPPING_FIELDS, "checkoutVersion", "revision", "contentRevision", "checkedRevision", "checkedAt", "checkedBy",
     "orderStatus",
     "statusChangedAt",
     "statusChangedBy",
@@ -101,6 +103,10 @@ const getStockItems = (order) => readStockItems(order).items;
 
 class StockShortage extends Error {}
 class StockRowsChanged extends Error {}
+
+function assertStableCatalog(problems) {
+  if (problems.some(({ code }) => code === "catalogChanged")) throw new StockRowsChanged();
+}
 
 const stockRows = (trx, table, column, value) =>
   tableOf(trx, table).where(column, value);
@@ -488,21 +494,24 @@ async function verifyReservation(strapi, context, sale) {
     const agreed = active.get(line?.lineId);
     return agreed && agreed.compositeId === line.compositeId && agreed.quantity === line.quantity && active.delete(line.lineId);
   });
-  if (!matches || (await restorationProblems(strapi, context, sale, lines, { checkStock: false })).length) {
-    throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
+  if (matches) {
+    const problems = await restorationProblems(strapi, context, sale, lines, { checkStock: false });
+    assertStableCatalog(problems);
+    if (!problems.length) return;
   }
+  throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
 }
 
-const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) => {
+const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
   const hasItems = data.order !== undefined;
   const hasPromo = data.promocode !== undefined || data.promocodeDiscount !== undefined;
   const hasReason = data.cancelReason !== undefined;
+  const recipientFields = contactFields.filter((field) => data[field] !== undefined);
   const prepareStatus = statusIntent(strapi, data);
-  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason && !hasPromo &&
-      !contactFields.some((field) => Object.hasOwn(data, field)))
+  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason && !hasPromo && !recipientFields.length)
     return { statusChanged: false };
   validateColumnLimits(data);
   const orderId = await resolveOrderId(strapi, where);
@@ -590,8 +599,15 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         status: nextStatus, statusChanged, reasonChanged: stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason,
         itemsChanged: Object.hasOwn(changes, orders.columns.order), actor,
       });
-      if (statusChanged) {
-        await onStatusChange(trx, orderId, previous, { orderStatus: nextStatus, ...stamp });
+      const recipient = Object.fromEntries(SHIPPING_FIELDS.map((field) => [field, row[orders.columns[field]]]));
+      const edited = Object.fromEntries(recipientFields.map((field) => [field, data[field]]));
+      const recipientChanged = recipientFields.length > 0 && recipientKey(recipient) !== recipientKey({ ...recipient, ...edited });
+      if (statusChanged || recipientChanged) {
+        const next = { orderStatus: nextStatus ?? currentStatus, ...stamp };
+        const tracked = await onTrackingChange(trx, orderId, previous, next, recipientChanged);
+        if (tracked && recipientChanged) {
+          for (const field of recipientFields) changes[orders.columns[field]] = data[field];
+        }
       }
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
@@ -611,6 +627,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         shortages: [],
         unreleased,
         statusChanged,
+        recipientSaved: recipientFields.some((field) => Object.hasOwn(changes, orders.columns[field])),
       };
     },
     "Cannot restore the order, not enough stock"
@@ -622,6 +639,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
     );
   }
   if (hasItems) delete data.order;
+  if (result.recipientSaved) for (const field of recipientFields) delete data[field];
   if (nextStatus !== undefined || clearsStatus) delete data.orderStatus;
   return { statusChanged: result.statusChanged };
 };
@@ -639,6 +657,7 @@ module.exports = {
   MAX_ITEM_QUANTITY,
   MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
+  assertStableCatalog,
   toInteger,
   normalizeItems,
   getStockItems,

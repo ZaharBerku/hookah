@@ -1,0 +1,47 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_shipment_reviews",
+  "info": {
+    "singularName": "order-shipment-review",
+    "pluralName": "order-shipment-reviews",
+    "displayName": "Shipment address reviews"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [
+    { "name": "order_shipment_reviews_order_idx", "columns": ["order_id"] },
+    { "name": "order_shipment_reviews_due_idx", "columns": ["ready_at", "id"] }
+  ],
+  "foreignKeys": [
+    {
+      "name": "order_shipment_reviews_order_fk",
+      "columns": ["order_id"],
+      "referencedTable": "orders",
+      "referencedColumns": ["id"],
+      "onDelete": "CASCADE"
+    }
+  ],
+  "attributes": {
+    "activeKey": { "type": "string", "unique": true, "column": { "unique": true }, "private": true },
+    "orderId": { "type": "integer", "private": true },
+    "slot": { "type": "integer", "private": true },
+    "total": { "type": "integer", "private": true },
+    "ttnKey": { "type": "string", "private": true },
+    "suffix": { "type": "string", "private": true },
+    "origin": { "type": "json", "private": true },
+    "evidence": { "type": "json", "private": true },
+    "token": { "type": "string", "unique": true, "column": { "unique": true }, "private": true },
+    "scope": { "type": "json", "private": true },
+    "messageId": { "type": "biginteger", "private": true },
+    "decision": { "type": "json", "private": true },
+    "positions": { "type": "json", "private": true },
+    "delivery": { "type": "string", "private": true },
+    "owner": { "type": "string", "private": true },
+    "leaseUntil": { "type": "biginteger", "private": true },
+    "readyAt": { "type": "biginteger", "private": true },
+    "attempts": { "type": "integer", "private": true }
+  }
+}

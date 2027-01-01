@@ -10,7 +10,8 @@ const SHIPPING_FIELDS = [...RECIPIENT_FIELDS, "otherRecipient"];
 function deliveryRecipient(order) {
   const recipient = Object.fromEntries(RECIPIENT_FIELDS.map((key) => [key, order[key]]));
   if (order.otherRecipient != null) {
-    const { name, lastName, phone } = order.otherRecipient;
+    const { name, lastName, phone } = typeof order.otherRecipient === "string"
+      ? JSON.parse(order.otherRecipient) : order.otherRecipient;
     Object.assign(recipient, { name, lastName, phoneNumber: phone });
   }
   return recipient;

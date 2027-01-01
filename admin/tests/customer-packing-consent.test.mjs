@@ -243,15 +243,15 @@ async function packingTracking({ id }) {
   const { strapi, f } = app;
   const now = Date.parse("2026-12-20T12:00:00Z");
   await f.orders().where({ id }).update({ created_at: new Date("2026-12-18T09:00:00Z") });
-  const track = (text) => applyTracking(strapi, id, parseTracking(text), {
-    messageId: ++messageId, actor: "admin", admin: true, now: () => new Date(now),
+  const track = (text, matchesPost) => applyTracking(strapi, id, parseTracking(text), {
+    messageId: ++messageId, actor: "admin", admin: true, now: () => new Date(now), matchesPost,
   });
   const correct = async (text) => {
     const pending = await track(text);
     assert.equal(pending.outcome, "pending");
-    assert.equal((await track(pending.text.match(/confirm [a-f0-9]+$/)[0])).outcome, "tracking");
+    assert.equal((await track(pending.text.match(/📦(👍 \d{15})$/u)[1])).outcome, "tracking");
   };
-  const observe = async (codes, phone) => {
+  const observe = async (codes, phone, fields = {}) => {
     const previous = strapi.config.get("order-tracking");
     strapi.config.set("order-tracking", { mode: "live", apiKey: "test", verified: true });
     try {
@@ -262,7 +262,7 @@ async function packingTracking({ id }) {
           return Response.json({ success: true, data: Documents.map(({ DocumentNumber, Phone }, i) => ({
             Number: DocumentNumber, PhoneRecipient: phone ?? Phone, StatusCode: String(codes[i]),
             OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 13:00:00",
-            RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "",
+            RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "", ...fields,
           })) });
         },
       });
@@ -737,6 +737,183 @@ test("a moved label cannot select between two free parcels with the same positio
   await correct("remove 1");
   assert.equal((await track("2/3 " + first)).outcome, "tracking");
   assert.equal((await track("1/3 " + second + ":" + a)).outcome, "rejected");
+});
+
+async function rejectPackedWaybill(t, sale, slot, register) {
+  const { registerOrderPosts, recordThread, linesMatchPost } = await import("../src/order-telegram/posts.js");
+  const { readReviews, claimReview, finishReview } = await import("../src/order-tracking/reviews.js");
+  const { decideReview } = await import("../src/order-tracking/decisions.js");
+  const { strapi, f } = app;
+  const { id, read } = sale;
+  const labels = await packingTracking(sale);
+  await f.orders().where({ id }).update({ address: "Київ", department: "Відділення №1" });
+  const chat = { channelId: -100101, groupId: -100102 };
+  const telegram = strapi.config.get("order-telegram");
+  const tracking = strapi.config.get("order-tracking");
+  t.after(() => {
+    strapi.config.set("order-telegram", telegram);
+    strapi.config.set("order-tracking", tracking);
+  });
+  strapi.config.set("order-telegram", chat);
+  const channelMessageId = ++messageId;
+  const threadId = ++messageId;
+  const { join } = await import("node:path");
+  const { load, SRC } = await import("./support/storefront-modules.mjs");
+  const { buildStoredOrderPosts } = load(join(SRC, "lib/orderNotifier.ts"));
+  const [post] = buildStoredOrderPosts(sale.order, id);
+  await registerOrderPosts(strapi, id, [{ ...post, messageId: channelMessageId }]);
+  await recordThread(strapi, { channelMessageId, threadMessageId: threadId });
+  const received = (await read()).money.netReceivedKop;
+  assert.equal(received, sale.order.paymentMethod === "transfer" ? 81500 : 0);
+  await register(labels);
+  assert.equal(await labels.observe([9], undefined, { CityRecipient: "Київ", WarehouseRecipientNumber: "5" }), "problem");
+  strapi.config.set("order-tracking", { mode: "live", apiKey: "test", verified: true });
+  const entry = (await readReviews(strapi, f.db, [id])).get(id)?.get(slot);
+  assert.equal(entry?.evidence?.phase, "pending");
+  const prompt = await claimReview(strapi, entry.id);
+  const target = ++messageId;
+  assert.equal(await finishReview(strapi, prompt, { messageId: target }), true);
+  const buttons = await claimReview(strapi, entry.id);
+  assert.equal(await finishReview(strapi, buttons, {}), true);
+  const vote = { ...chat, threadId, messageId: target, token: buttons.token, actorId: 501, action: "no" };
+  assert.equal((await decideReview(strapi, vote)).outcome, "rejected");
+  assert.equal((await decideReview(strapi, vote)).outcome, "stale");
+  assert.equal((await read()).money.netReceivedKop, received);
+  const track = (text) => labels.track(text, (order) => linesMatchPost(strapi, order));
+  return { ...labels, track, retry: (action) => decideReview(strapi, { ...vote, action }) };
+}
+
+test("rejecting a moved waybill reserves its physical parcel even with identical positions", async (t) => {
+  const sale = await (await basket()).reserve();
+  const { record, read, decide, staff, current, split } = sale;
+  const a = split[0].allocations[0].lineId;
+  const b = split[1].allocations[1].lineId;
+  await record(1, [pack("b", 1000, [portion(b)]), pack("a1", 1000, [portion(a)]), pack("a2", 2000, [portion(a)])]);
+  await decide((await read()).proposal);
+  await staff("checkContents", (await current()).revision);
+  const { track, first, second, third, observe } = await rejectPackedWaybill(t, sale, 3, async ({ track, first, correct }) => {
+    assert.equal((await track("2/3 " + first)).outcome, "tracking");
+    await correct("remove 2");
+    assert.equal((await track("3/3 " + first)).outcome, "tracking");
+  });
+  assert.equal((await track("2/3 " + first)).outcome, "rejected");
+  assert.equal((await track("2/3 " + second)).outcome, "rejected");
+  assert.equal((await track("3/3 " + third)).outcome, "tracking");
+  await observe([9]);
+  await observe([9]);
+  assert.equal((await read()).money.netReceivedKop, 31000);
+});
+
+async function rejectedPacking(t, { split = false, paymentMethod = "cod" } = {}) {
+  const sale = await (await basket({ paymentMethod })).reserve();
+  await sale.record(1, split ? sale.split : sale.one(1500));
+  if (split) assert.equal((await sale.decide((await sale.read()).proposal)).status, 200);
+  const check = async () => sale.staff("checkContents", (await sale.current()).revision);
+  await check();
+  if (paymentMethod === "transfer") {
+    await sale.staff("payment", (await sale.current()).revision, { amountKop: (await sale.read()).money.dueKop });
+  }
+  const labels = await rejectPackedWaybill(t, sale, split ? 2 : 1, async ({ track, first }) => {
+    assert.equal((await track((split ? "2/2 " : "") + first)).outcome, "tracking");
+  });
+  return { ...sale, ...labels, check };
+}
+
+for (const repack of [false, true]) {
+  test("one rejected parcel can be replaced exactly once after a contents check, repack " + repack, async (t) => {
+    const { one, record, decide, read, current, check, first, second, track, retry, observe, other, documentId } =
+      await rejectedPacking(t);
+    const stock = await app.f.stock(other);
+    const pending = await track("➖ 1");
+    assert.equal(pending.outcome, "pending");
+    const confirm = pending.text.match(/📦(👍 \d{15})$/u)[1];
+    const parcels = one(repack ? 1800 : 1500);
+    if (repack) parcels[0].parcelId = "repacked";
+    await record((await current()).revision, parcels);
+    if (repack) {
+      assert.equal((await track(second)).outcome, "rejected");
+      assert.equal((await decide((await read()).proposal)).status, 200);
+      assert.equal((await track(second)).outcome, "rejected");
+      await check();
+    }
+    assert.equal((await track(first)).outcome, "rejected");
+    assert.equal((await track(second)).outcome, "tracking");
+    assert.equal((await track(confirm)).outcome, "rejected");
+    for (const action of ["yes", "no"]) assert.equal((await retry(action)).outcome, "stale");
+    const amount = (await read()).money.dueKop;
+    assert.equal(amount, repack ? 81800 : 81500);
+    assert.equal(await observe([9]), "done");
+    await observe([9]);
+    const ledger = await app.strapi.db.query("api::order-payment-entry.order-payment-entry").findMany({
+      where: { orderDocumentId: documentId, kind: "collection" },
+    });
+    assert.deepEqual(ledger.map(({ amountKop }) => Number(amountKop)), [amount]);
+    assert.equal((await read()).money.dueKop, 0);
+    assert.deepEqual(await app.f.stock(other), stock);
+  });
+}
+
+test("a confirmed repack invalidates an earlier reservation removal before replacement", async (t) => {
+  const { record, current, one, track, check, first, second } = await rejectedPacking(t);
+  const pending = await track("➖ 1");
+  assert.equal(pending.outcome, "pending");
+  await record((await current()).revision, one(1200));
+  await check();
+  assert.equal((await track(pending.text.match(/📦(👍 \d{15})$/u)[1])).outcome, "rejected");
+  assert.equal((await track(first)).outcome, "rejected");
+  assert.equal((await track(second)).outcome, "tracking");
+});
+
+test("a lower price on the same repacked goods holds replacement until the refund", async (t) => {
+  const { record, current, one, track, check, staff, second } = await rejectedPacking(t, { paymentMethod: "transfer" });
+  await record((await current()).revision, one(1200));
+  await check();
+  const blocked = await track(second);
+  assert.equal(blocked.outcome, "rejected");
+  assert.doesNotMatch(blocked.text, /📦➖/u);
+  await staff("refund", (await current()).revision, { amountKop: 300 });
+  assert.equal((await track(second)).outcome, "tracking");
+});
+
+for (const single of [false, true]) {
+  test("reassigned split goods require confirmed release of the reserved slot, merged " + single, async (t) => {
+    const { record, current, one, split, check, track, correct, first, second, third, retry, read, decide, observe } =
+      await rejectedPacking(t, { split: true });
+    const revised = single ? one(1200) : split.map((parcel, i) => ({ ...parcel, allocations: split[1 - i].allocations }));
+    await record((await current()).revision, revised);
+    const { proposal } = await read();
+    if (proposal) assert.equal((await decide(proposal)).status, 200);
+    await check();
+    const prefix = single ? "" : "1/2 ";
+    assert.equal((await track(prefix + first)).outcome, "rejected");
+    const refused = await track(prefix + second);
+    assert.equal(refused.outcome, "rejected");
+    assert.match(refused.text, /📦➖ 2.*підтверд/iu);
+    assert.doesNotMatch(refused.text, /📦➖ 1/u);
+    await correct("➖ 2");
+    assert.equal((await track(prefix + second)).outcome, "tracking");
+    if (!single) assert.equal((await track("2/2 " + third)).outcome, "tracking");
+    assert.equal((await retry("yes")).outcome, "stale");
+    assert.equal(await observe(single ? [9] : [9, 9]), "done");
+    assert.equal((await read()).money.dueKop, 0);
+  });
+}
+
+test("one repacked parcel with the same line numbers but fewer units needs an explicit release", async (t) => {
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { id, record, one, current, split, decide, check, track, second } = await rejectedPacking(t);
+  const position = split[0].allocations[0].lineId;
+  const { proposal } = await changeOrderItems(app.strapi, id, {
+    kind: "remove", reason: "client_refused", lines: [{ position, quantity: 1 }],
+  });
+  assert.equal((await decide(proposal)).status, 200);
+  const parcels = one(1200);
+  parcels[0].allocations.find(({ lineId }) => lineId === position).quantity = 1;
+  await record((await current()).revision, parcels);
+  await check();
+  const refused = await track(second);
+  assert.equal(refused.outcome, "rejected");
+  assert.match(refused.text, /📦➖ 1.*підтверд/iu);
 });
 
 test("only one sender can claim a new reserved noCall order without parts", async () => {

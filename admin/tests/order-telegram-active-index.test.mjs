@@ -447,11 +447,11 @@ test("commits drive the index through creation, post registration, webhook, part
   await waitFor(() => summary().includes(CONFIRMED));
   assert.match(messages.get(3000), /Підтверджено/);
   await f.updateOrder(order, { orderStatus: PROCESSING });
-  await waitFor(() => summary().includes("📦 resume"));
-  await comment("📦 resume");
-  const confirm = calls.findLast((call) => call.chat_id === group && /confirm [a-f0-9]+/.test(call.text));
-  await comment("📦 " + confirm.text.match(/confirm [a-f0-9]+/)[0]);
-  await waitFor(() => !summary().includes("resume"));
+  await waitFor(() => summary().includes("📦▶️"));
+  await comment("📦▶️");
+  const confirm = calls.findLast((call) => call.chat_id === group && /\n📦👍 \d{15}$/u.test(call.text));
+  await comment(confirm.text.split("\n").at(-1));
+  await waitFor(() => !summary().includes("📦▶️"));
   time += 15 * 60_000;
   assert.equal((await poll("9")).done, 1);
   await waitFor(() => summary().includes("Активні замовлення · 0"));

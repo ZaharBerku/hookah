@@ -2778,6 +2778,64 @@ export interface ApiOrderSessionOrderSession
   };
 }
 
+export interface ApiOrderShipmentReviewOrderShipmentReview
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_shipment_reviews';
+  info: {
+    displayName: 'Shipment address reviews';
+    pluralName: 'order-shipment-reviews';
+    singularName: 'order-shipment-review';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    activeKey: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    attempts: Schema.Attribute.Integer & Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    decision: Schema.Attribute.JSON & Schema.Attribute.Private;
+    delivery: Schema.Attribute.String & Schema.Attribute.Private;
+    evidence: Schema.Attribute.JSON & Schema.Attribute.Private;
+    leaseUntil: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-shipment-review.order-shipment-review'
+    > &
+      Schema.Attribute.Private;
+    messageId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    orderId: Schema.Attribute.Integer & Schema.Attribute.Private;
+    origin: Schema.Attribute.JSON & Schema.Attribute.Private;
+    owner: Schema.Attribute.String & Schema.Attribute.Private;
+    positions: Schema.Attribute.JSON & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    readyAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    scope: Schema.Attribute.JSON & Schema.Attribute.Private;
+    slot: Schema.Attribute.Integer & Schema.Attribute.Private;
+    suffix: Schema.Attribute.String & Schema.Attribute.Private;
+    token: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    total: Schema.Attribute.Integer & Schema.Attribute.Private;
+    ttnKey: Schema.Attribute.String & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   collectionName: 'orders';
   info: {
@@ -4770,6 +4828,7 @@ declare module '@strapi/strapi' {
       'api::order-proposal.order-proposal': ApiOrderProposalOrderProposal;
       'api::order-refresh.order-refresh': ApiOrderRefreshOrderRefresh;
       'api::order-session.order-session': ApiOrderSessionOrderSession;
+      'api::order-shipment-review.order-shipment-review': ApiOrderShipmentReviewOrderShipmentReview;
       'api::order.order': ApiOrderOrder;
       'api::personal-mouthpiece.personal-mouthpiece': ApiPersonalMouthpiecePersonalMouthpiece;
       'api::pod.pod': ApiPodPod;

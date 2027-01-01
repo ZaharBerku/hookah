@@ -4,11 +4,15 @@ import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 import { FakeElement, installPage } from "./support/fake-dom.mjs";
+import { guideLocales } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
 const { GUIDE_IDS } = load(resolve(src, "guides/ids.ts"));
 const { GUIDE_META, guideMeta } = load(resolve(src, "guides/meta.ts"));
+const { GUIDE_LOCALES, hasGuideContent } = load(
+  resolve(src, "guides/locales.ts")
+);
 const { guideContent } = load(resolve(src, "guides/content.ts"));
 const { GUIDE_RUNTIMES } = load(resolve(src, "guides/runtimes.ts"));
 const { SEE_ALSO_LINKS } = load(resolve(src, "utils/seo/articleSeeAlso.ts"));
@@ -51,17 +55,19 @@ test("a guide resolves to its fragment, styles, FAQ and see-also keys", () => {
     "strings"
   ]);
 
-  for (const id of GUIDE_IDS) {
-    const content = guideContent(id, "uk");
-    assert.equal(content.id, id);
-    assert.equal(content.html, read("guides", id, "uk.html"));
-    assert.equal(content.faq.length, FAQ_LENGTH[id], id);
-    assert.deepEqual(
-      content.strings,
-      JSON.parse(read("guides", id, "uk.json")).strings
-    );
-    assert.deepEqual(content.seeAlso, META[id].seeAlso);
-  }
+  for (const id of GUIDE_IDS)
+    for (const locale of guideLocales) {
+      const content = guideContent(id, locale);
+      assert.equal(content.id, id);
+      assert.equal(content.html, read("guides", id, `${locale}.html`));
+      assert.equal(content.faq.length, FAQ_LENGTH[id], id);
+      assert.deepEqual(
+        { faq: content.faq, strings: content.strings },
+        JSON.parse(read("guides", id, `${locale}.json`))
+      );
+      assert.equal(content.css, guideContent(id, "uk").css);
+      assert.deepEqual(content.seeAlso, META[id].seeAlso);
+    }
 });
 
 test("the styles of a guide are the shared layer followed by its own sheet", () => {
@@ -167,7 +173,7 @@ test("a sticky block of a guide stays below the site header", () => {
   }
 });
 
-test("an unknown guide or a locale without content resolves to nothing", () => {
+test("an unknown guide or a language without texts resolves to nothing", () => {
   for (const guide of [
     null,
     undefined,
@@ -176,11 +182,30 @@ test("an unknown guide or a locale without content resolves to nothing", () => {
     "constructor",
     "Water"
   ]) {
-    assert.equal(guideContent(guide, "uk"), null, String(guide));
+    for (const locale of guideLocales)
+      assert.equal(guideContent(guide, locale), null, String(guide));
     assert.equal(guideMeta(guide), undefined, String(guide));
   }
-  assert.equal(guideContent("water", "ru"), null);
+  assert.equal(guideContent("water", "en"), null);
   assert.deepEqual(guideMeta("water"), GUIDE_META.water);
+});
+
+test("the light list of guide locales agrees with the registry of texts", () => {
+  assert.deepEqual(Object.keys(GUIDE_LOCALES), [...GUIDE_IDS]);
+  for (const locale of [...guideLocales, "en"]) {
+    for (const id of [...GUIDE_IDS, "unknown", "constructor", "", null]) {
+      assert.equal(
+        hasGuideContent(id, locale),
+        guideContent(id, locale) !== null,
+        `${id} ${locale}`
+      );
+    }
+    assert.equal(hasGuideContent(undefined, locale), false);
+  }
+  assert.doesNotMatch(
+    read("guides/locales.ts"),
+    /from "[^"]*(\/content|\.html|\.json|css)"/
+  );
 });
 
 test("every guide has a topic and see-also keys that exist", () => {
@@ -210,11 +235,12 @@ test("the guide content is imported by server modules only", () => {
   ]);
   assert.deepEqual(importers.filter(isClient), []);
   const rawImport =
-    /import\s+(?!type\s)[^;]*?from\s+["'](?:[^"']*guides|\.)\/[a-z]+\/(?:uk\.html|uk\.json|styles\.inline-css)["']/;
+    /import\s+(?!type\s)[^;]*?from\s+["'](?:[^"']*guides|\.)\/[a-z]+\/(?:(?:uk|ru)\.(?:html|json)|styles\.inline-css)["']/;
   const raw = sources.filter(
     ({ file, code }) =>
       rawImport.test(code) &&
-      (file.startsWith("guides") || /guides\/[a-z]+\/(uk|styles)\./.test(code))
+      (file.startsWith("guides") ||
+        /guides\/[a-z]+\/(uk|ru|styles)\./.test(code))
   );
   assert.deepEqual(
     raw.map(({ file }) => file),

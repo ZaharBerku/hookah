@@ -231,13 +231,16 @@ const TOPICS = {
     "yak-pochystyty-kalian",
     "yak-vybraty-kalian",
     "yak-kuryty-kalian",
-    "chomu-kalian-ne-tiahne"
+    "chomu-kalian-ne-tiahne",
+    "elektronnyi-kalian",
+    "yak-zrobyty-kalian"
   ],
   accessory: [
     "shcho-take-kalaud",
     "personalnyi-mundshtuk",
     "yak-vybraty-kolbu",
-    "yaku-chashu-vybraty"
+    "yaku-chashu-vybraty",
+    "shcho-take-dyfuzor"
   ],
   coal: ["yak-rozpalyty-vuhillia", "yake-vuhillia-vybraty"],
   tobacco: ["zapravka-dlia-kalianu", "kalian-bez-nikotynu"],
@@ -248,13 +251,16 @@ const TOPICS = {
     "yak-chystyty-bonh",
     "perkolyator-u-bonhu",
     "shcho-take-vodnyk",
-    "yak-vybraty-trubku"
+    "yak-vybraty-trubku",
+    "hrynder-svoimy-rukamy"
   ],
   pod: [
     "yaku-pod-systemu-kupyty",
     "vaporesso-eco-nano-2-chy-pro",
     "elf-bar-elfx-kartrydzhi",
-    "yak-zapravyty-podik"
+    "yak-zapravyty-podik",
+    "shcho-take-podik",
+    "skilky-koshtuie-podik"
   ]
 };
 const CMS_CATEGORY = {
@@ -279,9 +285,9 @@ const allArticles = Object.keys(topicOf).map((slug, index) =>
 );
 const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
 
-test("related articles follow the topic of each of the 25 articles", () => {
+test("related articles follow the topic of each of the 31 articles", () => {
   const { pickRelated } = setup();
-  assert.equal(allArticles.length, 25);
+  assert.equal(allArticles.length, 31);
   for (const current of allArticles) {
     const topic = topicOf[current.slug];
     const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
@@ -349,7 +355,13 @@ const PUBLISHED_ON = {
   "yaku-pod-systemu-kupyty": "2026-12-11",
   "vaporesso-eco-nano-2-chy-pro": "2026-12-11",
   "elf-bar-elfx-kartrydzhi": "2026-12-11",
-  "yak-zapravyty-podik": "2026-12-25"
+  "yak-zapravyty-podik": "2026-12-25",
+  "elektronnyi-kalian": "2027-01-01",
+  "yak-zrobyty-kalian": "2027-01-01",
+  "shcho-take-dyfuzor": "2027-01-01",
+  "shcho-take-podik": "2027-01-01",
+  "skilky-koshtuie-podik": "2027-01-01",
+  "hrynder-svoimy-rukamy": "2027-01-01"
 };
 
 for (const [name, rows] of [
@@ -395,13 +407,13 @@ test("related lists of a bong and a hookah article on published dates", () => {
     "yak-vybraty-hrynder"
   ]);
   assert.deepEqual(related("yak-vybraty-hrynder"), [
+    "hrynder-svoimy-rukamy",
     "shcho-take-vodnyk",
-    "yak-vybraty-trubku",
-    "perkolyator-u-bonhu"
+    "yak-vybraty-trubku"
   ]);
   assert.deepEqual(related("yak-vybraty-kalian"), [
-    "chomu-kalian-ne-tiahne",
-    "yak-kuryty-kalian",
+    "elektronnyi-kalian",
+    "yak-zrobyty-kalian",
     "yak-zibraty-kalian"
   ]);
 });

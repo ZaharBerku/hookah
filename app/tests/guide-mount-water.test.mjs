@@ -1,13 +1,47 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
 
 import { FakeElement, installPage } from "./support/fake-dom.mjs";
+import { guideTest } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const { mount } = createLoader({})(resolve(src, "guides/water/runtime.ts"));
-const fragment = readFileSync(resolve(src, "guides/water/uk.html"), "utf8");
+const SHOWN = {
+  uk: {
+    empty: "Колба порожня",
+    dry: "Усі отвори над водою",
+    exposed: "Частина отворів над водою",
+    edge: "Вода на рівні верхнього ряду",
+    low: "Малий запас над отворами",
+    covered: "Усі отвори під водою",
+    high: "Вище орієнтира на схемі",
+    dryTube: "Трубка над водою",
+    edgeTube: "Вода торкається зрізу",
+    lowTube: "Зріз трубки під водою",
+    coveredTube: "Трубка занурена на 2,0\u00a0см",
+    printAmount: "У кожній посудині по 700 мл"
+  },
+  ru: {
+    empty: "Колба пуста",
+    dry: "Все отверстия над водой",
+    exposed: "Часть отверстий над водой",
+    edge: "Вода на уровне верхнего ряда",
+    low: "Мало воды над отверстиями",
+    covered: "Все отверстия под водой",
+    high: "Выше ориентира на схеме",
+    dryTube: "Трубка над водой",
+    edgeTube: "Вода касается среза",
+    lowTube: "Срез трубки под водой",
+    coveredTube: "Трубка погружена на 2,0\u00a0см",
+    printAmount: "В каждом сосуде по 700 мл"
+  }
+};
+let fragment;
+let shown;
+const test = guideTest("water", ({ locale, html }) => {
+  fragment = html;
+  shown = SHOWN[locale];
+});
 
 class Part extends FakeElement {
   children = [];
@@ -160,7 +194,7 @@ test("the water runtime starts from the level of the fragment", () => {
   assert.equal(at("#depth").textContent, "1,5\u00a0см");
   assert.equal(at("#response").dataset.tone, "good");
   assert.equal(at("#signal").attributes.get("href"), "#check");
-  assert.equal(at("#state").textContent, "Усі отвори під водою");
+  assert.equal(at("#state").textContent, shown.covered);
   assert.equal(at("#level-a").textContent, "6,4\u00a0см");
   assert.equal(at(".toc a").attributes.get("aria-current"), "location");
   assert.equal(at("#bubbles").children.length, 30);
@@ -192,20 +226,20 @@ test("every depth has its own explanation", () => {
     return [at("#state").textContent, at("#response").dataset.tone];
   };
 
-  assert.deepEqual(seen(0, false), ["Колба порожня", "warn"]);
-  assert.deepEqual(seen(32, false), ["Усі отвори над водою", "warn"]);
-  assert.deepEqual(seen(33, false), ["Частина отворів над водою", "warn"]);
+  assert.deepEqual(seen(0, false), [shown.empty, "warn"]);
+  assert.deepEqual(seen(32, false), [shown.dry, "warn"]);
+  assert.deepEqual(seen(33, false), [shown.exposed, "warn"]);
   assert.equal(at("#depth").textContent, "−1,2\u00a0см");
-  assert.deepEqual(seen(45, false), ["Вода на рівні верхнього ряду", "warn"]);
-  assert.deepEqual(seen(54, false), ["Малий запас над отворами", "neutral"]);
-  assert.deepEqual(seen(55, false), ["Усі отвори під водою", "good"]);
-  assert.deepEqual(seen(65, false), ["Усі отвори під водою", "good"]);
-  assert.deepEqual(seen(66, false), ["Вище орієнтира на схемі", "warn"]);
-  assert.deepEqual(seen(29, true), ["Трубка над водою", "warn"]);
-  assert.deepEqual(seen(30, true), ["Вода торкається зрізу", "warn"]);
-  assert.deepEqual(seen(49, true), ["Зріз трубки під водою", "neutral"]);
-  assert.deepEqual(seen(50, true), ["Трубка занурена на 2,0\u00a0см", "good"]);
-  assert.deepEqual(seen(61, true), ["Вище орієнтира на схемі", "warn"]);
+  assert.deepEqual(seen(45, false), [shown.edge, "warn"]);
+  assert.deepEqual(seen(54, false), [shown.low, "neutral"]);
+  assert.deepEqual(seen(55, false), [shown.covered, "good"]);
+  assert.deepEqual(seen(65, false), [shown.covered, "good"]);
+  assert.deepEqual(seen(66, false), [shown.high, "warn"]);
+  assert.deepEqual(seen(29, true), [shown.dryTube, "warn"]);
+  assert.deepEqual(seen(30, true), [shown.edgeTube, "warn"]);
+  assert.deepEqual(seen(49, true), [shown.lowTube, "neutral"]);
+  assert.deepEqual(seen(50, true), [shown.coveredTube, "good"]);
+  assert.deepEqual(seen(61, true), [shown.high, "warn"]);
 });
 
 test("buttons, presets and the link to the diagram set the level", () => {
@@ -281,10 +315,7 @@ test("the amount is compared in both vessels and named in print", () => {
   assert.equal(at("#level-b").textContent, "3,5\u00a0см");
   assert.notEqual(at("#result").textContent, dry);
   view.emit("beforeprint");
-  assert.equal(
-    at(".amounts legend").textContent,
-    "У кожній посудині по 700 мл"
-  );
+  assert.equal(at(".amounts legend").textContent, shown.printAmount);
   view.emit("afterprint");
   assert.equal(at(".amounts legend").textContent, "legend");
 });

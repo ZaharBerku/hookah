@@ -6,8 +6,9 @@ const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { BLOCKED, SETTLED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { notifiedCodes } = require("./push");
+const { readReviews, reserved } = require("./reviews");
 const {
-  TRACKING, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
+  TRACKING, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingConfig, trackingRows,
 } = require("./store");
 
 const PROBLEM_PRIORITY = Object.freeze([
@@ -61,6 +62,8 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { projec
     const numbers = rows.filter((row) => row.slot != null).map((row) => row.ttn);
     const notified = await notifiedCodes(strapi, strapi.db.connection, numbers);
     const grouped = Map.groupBy(rows, (row) => row.order_id);
+    const live = trackingConfig(strapi).mode === "live";
+    const reviews = live && !project ? await readReviews(strapi, strapi.db.connection, ids) : new Map();
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
@@ -79,6 +82,18 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { projec
       const manual = tracking.stamp !== statusStamp(order);
       const progress = progressOf(tracking, key, now, manual);
       if (!manual && tracking.failedFor === key) progress.problem = "transition";
+      const mismatches = new Set(shipments.filter(({ carrier }) => carrier?.stage === "mismatch").map(({ slot }) => slot));
+      for (const entry of reviews.get(order.id)?.values() ?? []) {
+        const shipment = shipments.find((item) => item.slot === entry.slot);
+        if (reserved(entry) && !shipment) (progress.replacement ??= []).push(entry.slot);
+        if (!shipment || reserved(entry) || entry.evidence?.recipientKey !== key) continue;
+        const phase = entry.evidence.phase;
+        if (["pending", "identity", "approved"].includes(phase)) mismatches.delete(entry.slot);
+        if (phase === "pending") (progress.address ??= []).push(entry.slot);
+        if (phase === "identity") progress.identity = true;
+        if (phase === "approved" && !shipment.carrier?.destinationApproved) (progress.checking ??= []).push(entry.slot);
+      }
+      if (live && mismatches.size) progress.mismatchSlots = [...mismatches];
       result.set(order.id, progress);
     }
   }

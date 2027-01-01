@@ -103,3 +103,21 @@ test("the results page keeps its product section below the secret link", async (
   assert.deepEqual(nodes[section].props.data, products);
   assert.ok(!render("1000").some((n) => n.type.name === "SecretArticleLink"));
 });
+
+test("repeated search parameters use the first term in both URL formats", async () => {
+  const { default: Search } = createLoader({
+    "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
+    "next-intl/server": { getTranslations: async () => (key) => key },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: "Breadcrumb" },
+    "@/componets/pages/SearchPage": { SearchPage: "SearchPage" },
+    "@/utils/seo/breadcrumbs": { getBreadcrumbProps: async () => ({}) }
+  })(`${src}app/[locale]/search/page.tsx`);
+  for (const key of ["search", "seach"]) {
+    const tree = await Search({
+      params: { locale: "uk" },
+      searchParams: { [key]: ["1000", "000"] }
+    });
+    const page = tree.props.children.find((node) => node.type === "SearchPage");
+    assert.equal(page.props.value, "1000");
+  }
+});

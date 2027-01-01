@@ -18,8 +18,8 @@ export const SecretArticleLink = ({ onClick }: { onClick?: () => void }) => (
     href={assemblyPath}
     prefetch={false}
     onClick={onClick}
-    className="block"
-    style={{ maxWidth: 480 }}
+    className="block rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text"
+    style={{ maxWidth: 480, outlineOffset: -2 }}
   >
     <SecretArticle />
   </Link>

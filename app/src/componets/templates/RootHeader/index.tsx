@@ -44,11 +44,7 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           <div
             className={cx(
               "flex items-center gap-2 border-b md:border-none py-4",
-              orders
-                ? "md:gap-2 lg:gap-5 xl:gap-8"
-                : account
-                  ? "md:gap-4 lg:gap-8"
-                  : "md:gap-8"
+              orders ? "lg:gap-5 xl:gap-8" : "lg:gap-8"
             )}
           >
             <Logo media={DESKTOP_MEDIA} classes={{ link: "hidden md:block" }} />

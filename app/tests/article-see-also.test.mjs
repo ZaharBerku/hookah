@@ -42,7 +42,7 @@ const HOOKAH_ARTICLES = [
   "chomu-kalian-ne-tiahne",
   "elektronnyi-kalian",
   "yak-zrobyty-kalian",
-  "dyfuzor-dlia-kalianu"
+  "shcho-take-dyfuzor"
 ];
 const BONG_ARTICLES = [
   "yak-vybraty-bonh",
@@ -131,7 +131,7 @@ const TOPIC_LINKS = {
   "vaporesso-eco-nano-2-chy-pro": "pod/pod-systemy",
   "elf-bar-elfx-kartrydzhi": "pod/kartrydzhi",
   "yak-zapravyty-podik": "pod/kartrydzhi",
-  "dyfuzor-dlia-kalianu": "accessory",
+  "shcho-take-dyfuzor": "accessory",
   "shcho-take-podik": "pod/pod-systemy",
   "skilky-koshtuie-podik": "pod/pod-systemy",
   "hrynder-svoimy-rukamy": "bong/hryndery"

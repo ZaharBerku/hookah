@@ -52,7 +52,7 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yak-zapravyty-podik": ["cartridges", "podSystems", "pod"],
   "elektronnyi-kalian": ["hookah", "bowls", "podSystems"],
   "yak-zrobyty-kalian": ["hookah", "flasks", "hoses"],
-  "dyfuzor-dlia-kalianu": ["hookah", "accessory", "flasks"],
+  "shcho-take-dyfuzor": ["hookah", "accessory", "flasks"],
   "shcho-take-podik": ["podSystems", "cartridges", "pod"],
   "skilky-koshtuie-podik": ["podSystems", "cartridges", "pod"],
   "hrynder-svoimy-rukamy": ["grinders", "bong"]
@@ -96,7 +96,7 @@ export const ARTICLE_TOPICS: Record<string, ArticleTopic> = {
   "yak-zapravyty-podik": "pod",
   "elektronnyi-kalian": "hookah",
   "yak-zrobyty-kalian": "hookah",
-  "dyfuzor-dlia-kalianu": "accessory",
+  "shcho-take-dyfuzor": "accessory",
   "shcho-take-podik": "pod",
   "skilky-koshtuie-podik": "pod",
   "hrynder-svoimy-rukamy": "bong"

@@ -47,7 +47,7 @@ const BLOG_SLUGS = new Set([
   "yak-zapravyty-podik",
   "elektronnyi-kalian",
   "yak-zrobyty-kalian",
-  "dyfuzor-dlia-kalianu",
+  "shcho-take-dyfuzor",
   "shcho-take-podik",
   "skilky-koshtuie-podik",
   "hrynder-svoimy-rukamy"

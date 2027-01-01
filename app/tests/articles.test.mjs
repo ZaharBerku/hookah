@@ -240,7 +240,7 @@ const TOPICS = {
     "personalnyi-mundshtuk",
     "yak-vybraty-kolbu",
     "yaku-chashu-vybraty",
-    "dyfuzor-dlia-kalianu"
+    "shcho-take-dyfuzor"
   ],
   coal: ["yak-rozpalyty-vuhillia", "yake-vuhillia-vybraty"],
   tobacco: ["zapravka-dlia-kalianu", "kalian-bez-nikotynu"],
@@ -358,7 +358,7 @@ const PUBLISHED_ON = {
   "yak-zapravyty-podik": "2026-12-25",
   "elektronnyi-kalian": "2027-01-01",
   "yak-zrobyty-kalian": "2027-01-01",
-  "dyfuzor-dlia-kalianu": "2027-01-01",
+  "shcho-take-dyfuzor": "2027-01-01",
   "shcho-take-podik": "2027-01-01",
   "skilky-koshtuie-podik": "2027-01-01",
   "hrynder-svoimy-rukamy": "2027-01-01"

@@ -15,6 +15,14 @@ const DEPTH: Record<string, number> = {
 
 export const PRODUCT_PATH_API = "/api/product-path";
 
+// Only previously published paths in both locales are eligible after withdrawal.
+const FORMER_BRANDS = new Map<string, [string, string]>([
+  ["621-kalyan-karma-3-0-clear-walnut", ["hookah", "karma"]]
+]);
+
+export const formerBrand = (compositeId: string) =>
+  FORMER_BRANDS.get(compositeId);
+
 const decodeSegment = (segment: string) => {
   try {
     return decodeURIComponent(segment);

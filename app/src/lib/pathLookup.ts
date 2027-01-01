@@ -26,6 +26,7 @@ const readLookup = async (request: NextRequest, apiPath: string) => {
       return (await response.json()) as {
         path?: unknown;
         current?: unknown;
+        retired?: unknown;
       } | null;
     },
     LOOKUP_TIMEOUT_MS,
@@ -41,6 +42,10 @@ export const lookupPath = async (request: NextRequest, apiPath: string) =>
 export const lookupRoute = async (request: NextRequest, apiPath: string) => {
   const answer = await readLookup(request, apiPath);
   return answer
-    ? { path: answer.path, current: answer.current === true }
+    ? {
+        path: answer.path,
+        current: answer.current === true,
+        retired: answer.retired === true
+      }
     : undefined;
 };

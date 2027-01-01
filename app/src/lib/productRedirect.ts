@@ -3,9 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { headResponse } from "@/lib/headRequest";
 import { isDocumentRequest, lookupRoute } from "@/lib/pathLookup";
 import {
+  formerBrand,
   parseProductUrl,
   productPathApiUrl,
-  productRedirectPath
+  productRedirectPath,
+  productUrl
 } from "@/utils/seo/productRoute";
 
 type Requested = NonNullable<ReturnType<typeof parseProductUrl>>;
@@ -39,19 +41,33 @@ export const productRedirect = async (request: NextRequest) => {
   if (!isDocumentRequest(request)) return;
   const requested = parseProductUrl(request.nextUrl.pathname);
   if (!requested) return;
-  const apiPath = productPathApiUrl(
-    requested.locale,
-    requested.path[requested.path.length - 1]
-  );
+  const compositeId = requested.path[requested.path.length - 1];
+  const apiPath = productPathApiUrl(requested.locale, compositeId);
   if (request.method === "HEAD") {
     return storedAnswer(request, requested, apiPath);
   }
   try {
-    const found = await lookupRoute(request, apiPath);
-    if (!found || !productRedirectPath(requested, found.path)) return;
-    const checked = found.current
-      ? await lookupRoute(request, `${apiPath}?fresh=1`).catch(() => undefined)
-      : undefined;
+    const brand = formerBrand(compositeId);
+    const historical =
+      brand &&
+      requested.path.length === brand.length + 1 &&
+      brand.every((part, index) => requested.path[index] === part);
+    const freshPath = `${apiPath}?fresh=1`;
+    const found = await lookupRoute(request, historical ? freshPath : apiPath);
+    if (!found) return;
+    if (historical && found.current && found.retired && found.path === null) {
+      const target = productUrl(requested.locale, brand);
+      return NextResponse.redirect(new URL(target, request.nextUrl.origin), {
+        status: 301,
+        headers: { "Cache-Control": "no-store" }
+      });
+    }
+    if (!productRedirectPath(requested, found.path)) return;
+    const checked = historical
+      ? found
+      : found.current
+        ? await lookupRoute(request, freshPath).catch(() => undefined)
+        : undefined;
     const { path, current } = checked ?? { path: found.path, current: false };
     const target = productRedirectPath(requested, path, request.nextUrl.search);
     if (!target) return;

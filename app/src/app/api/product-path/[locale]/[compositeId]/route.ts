@@ -17,12 +17,16 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const storedOnly = searchParams.has("stored");
   try {
-    const { path, current } = await findProductRoute(locale, compositeId, {
-      signal: request.signal,
-      fresh: searchParams.has("fresh"),
-      storedOnly
-    });
-    return NextResponse.json({ path: path ?? null, current });
+    const { path, current, retired } = await findProductRoute(
+      locale,
+      compositeId,
+      {
+        signal: request.signal,
+        fresh: searchParams.has("fresh"),
+        storedOnly
+      }
+    );
+    return NextResponse.json({ path: path ?? null, current, retired });
   } catch {
     if (storedOnly) {
       return new NextResponse(null, {

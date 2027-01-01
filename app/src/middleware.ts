@@ -29,8 +29,8 @@ export default async function middleware(request: NextRequest) {
   }
   return (
     forwardAnalytics(request) ??
-    selectionRedirect(request) ??
     removedCatalog(request) ??
+    selectionRedirect(request) ??
     (await productRedirect(request)) ??
     headRequest(request) ??
     (await articleRedirect(request)) ??

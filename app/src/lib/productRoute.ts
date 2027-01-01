@@ -1,8 +1,12 @@
+import { totalsQuery } from "@/query/totals";
+
 import { catalogReadResult } from "@/lib/catalogRead";
 import { readProductRoute, sourcePath } from "@/lib/productRouteSource";
-import { parseOdId } from "@/utils/seo/productRoute";
+import { fetchCatalogData } from "@/lib/server";
+import { formerBrand, parseOdId } from "@/utils/seo/productRoute";
 
 type RouteAnswer = { segment: string; path: string[] | null; exact: boolean };
+const RETIRED_BRAND_TOTAL = totalsQuery("GetRetiredBrandTotal", ["brand"]);
 
 // Reserve the bare number's slot. Historical suffixes can replace at most seven other entries per number.
 const aliasSlot = (segment: string, number: number) => {
@@ -23,10 +27,11 @@ export const findProductRoute = async (
     fresh = false,
     storedOnly = false
   }: { signal?: AbortSignal; fresh?: boolean; storedOnly?: boolean } = {}
-): Promise<{ path?: string[]; current: boolean }> => {
+): Promise<{ path?: string[]; current: boolean; retired?: true }> => {
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
   if (number === undefined) return { current: true };
+  const former = fresh && !storedOnly && formerBrand(compositeId);
   const { value, current, confirmed } = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
@@ -39,7 +44,7 @@ export const findProductRoute = async (
     storedOnly,
     idleCheck: false,
     // The middleware asks before every product page and does not wait long.
-    lastAnswerFirst: true,
+    lastAnswerFirst: !former,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);
       return {
@@ -61,6 +66,24 @@ export const findProductRoute = async (
     }
   });
   const path = value.path ?? undefined;
+  if (former && !path && current && confirmed) {
+    const [category, slug] = former;
+    const { brand } = await fetchCatalogData(
+      RETIRED_BRAND_TOTAL,
+      {
+        locale,
+        brand: {
+          category: { name: { eq: category } },
+          brand: { slug: { eq: slug } }
+        }
+      },
+      signal
+    );
+    const total = brand?.meta?.pagination?.total;
+    if (Number.isInteger(total) && total > 0) {
+      return { current: true, retired: true };
+    }
+  }
   // Without the CMS, a path ending in the requested segment may be the one the product just left.
   return {
     path,

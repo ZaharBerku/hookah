@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
 
 import {
   React,
@@ -16,6 +14,7 @@ import {
   render,
   setup
 } from "./support/blog-pages.mjs";
+import { guideTest } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const plain = createLoader({});
@@ -25,9 +24,12 @@ const { GuideRuntime } = plain(
 const { resolveGuideLinks } = plain(resolve(src, "guides/links.ts"));
 const { GUIDE_META } = plain(resolve(src, "guides/meta.ts"));
 
-const fragment = readFileSync(resolve(src, "guides/assembly/uk.html"), "utf8");
-const { faq: guideFaq } = JSON.parse(
-  readFileSync(resolve(src, "guides/assembly/uk.json"), "utf8")
+let locale;
+let fragment;
+let guideFaq;
+const test = guideTest(
+  "assembly",
+  (text) => ({ locale, html: fragment, faq: guideFaq } = text)
 );
 const linkText = (guide) =>
   fragment.match(
@@ -74,9 +76,9 @@ const cmsArticle = (guide, extra = {}) =>
 // A component with hooks has to be rendered by React, not called as a function.
 const stubs = { "./GuideRuntime": { GuideRuntime: React.memo(GuideRuntime) } };
 
-const pages = (guide, locale = "uk", extra = {}) =>
+const pages = (guide, extra = {}, extraStubs = {}) =>
   setup({
-    extra: stubs,
+    extra: { ...stubs, ...extraStubs },
     strapi: {
       ...defaultStrapi,
       [locale]: [
@@ -94,14 +96,16 @@ const pages = (guide, locale = "uk", extra = {}) =>
     }
   }).detail;
 
-const page = (guide, locale = "uk") =>
-  render(pages(guide, locale).default({ params: { locale, slug: SLUG } }));
+const page = (guide, extraStubs) =>
+  render(
+    pages(guide, {}, extraStubs).default({ params: { locale, slug: SLUG } })
+  );
 
 const count = (html, pattern) => (html.match(pattern) || []).length;
 
 test("an article that names a guide shows the guide in place of its own text", async () => {
   const html = await page("assembly");
-  const resolved = resolveGuideLinks(fragment, SIBLINGS, "uk");
+  const resolved = resolveGuideLinks(fragment, SIBLINGS, locale);
 
   assert.equal(count(html, /data-blog-article/g), 1);
   assert.equal(count(html, /<[a-z]+ data-guide=/g), 1);
@@ -120,7 +124,7 @@ test("an article that names a guide shows the guide in place of its own text", a
   for (const [guide, slug] of SIBLINGS) {
     assert.ok(
       html.includes(
-        `<a class="related" href="/uk/blog/${slug}">${linkText(guide)}</a>`
+        `<a class="related" href="/${locale}/blog/${slug}">${linkText(guide)}</a>`
       ),
       guide
     );
@@ -136,19 +140,19 @@ test("an article that names a guide shows the guide in place of its own text", a
   assert.ok(!html.includes("The body kept in the CMS."));
   assert.ok(!html.includes("Title assembled-somewhere</h1>"));
   assert.ok(!html.includes(CMS_FAQ[0].question));
-  assert.ok(!html.includes(`>${messages.uk.Blog.faq}</h2>`));
+  assert.ok(!html.includes(`>${messages[locale].Blog.faq}</h2>`));
 });
 
 test("the script that marks a guide as enhanced is its first child and takes nothing from the CMS", async () => {
   const hostile = '</script><script>alert("cms")</script>';
   const html = await render(
-    pages("assembly", "uk", {
+    pages("assembly", {
       title: hostile,
       metaTitle: hostile,
       metaDescription: hostile,
       body: hostile,
       faq: [{ question: hostile, answer: hostile }]
-    }).default({ params: { locale: "uk", slug: SLUG } })
+    }).default({ params: { locale, slug: SLUG } })
   );
   const guide = html.slice(
     html.indexOf('<div data-guide="assembly">'),
@@ -166,7 +170,9 @@ test("the blocks after a guide are the ones of any article, with the links of th
   const html = await page("assembly");
   const seeAlso = html.match(/<section data-see-also[\s\S]*?<\/section>/)[0];
   const hrefs = (text) =>
-    [...text.matchAll(/\]\((\/[^)]*)\)/g)].map(([, href]) => `/uk${href}`);
+    [...text.matchAll(/\]\((\/[^)]*)\)/g)].map(
+      ([, href]) => `/${locale}${href}`
+    );
   assert.deepEqual(
     [...seeAlso.matchAll(/<li>/g)].length,
     GUIDE_META.assembly.seeAlso.length
@@ -174,7 +180,7 @@ test("the blocks after a guide are the ones of any article, with the links of th
   assert.deepEqual(
     [...seeAlso.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
     GUIDE_META.assembly.seeAlso.flatMap((key) =>
-      hrefs(messages.uk.Blog.seeAlso.links[key])
+      hrefs(messages[locale].Blog.seeAlso.links[key])
     )
   );
 
@@ -182,13 +188,15 @@ test("the blocks after a guide are the ones of any article, with the links of th
     html.indexOf("</article>") < html.indexOf("<section data-see-also")
   );
   assert.ok(html.includes("Coal product"));
-  assert.ok(html.includes('href="/uk/coal/kokosove/cocobrico"'));
-  assert.ok(html.includes(`>${messages.uk.Blog.related}</h2>`));
-  const related = html.slice(html.indexOf(`>${messages.uk.Blog.related}</h2>`));
+  assert.ok(html.includes(`href="/${locale}/coal/kokosove/cocobrico"`));
+  assert.ok(html.includes(`>${messages[locale].Blog.related}</h2>`));
+  const related = html.slice(
+    html.indexOf(`>${messages[locale].Blog.related}</h2>`)
+  );
   for (const slug of SIBLINGS.values()) {
-    assert.ok(related.includes(`href="/uk/blog/${slug}"`), slug);
+    assert.ok(related.includes(`href="/${locale}/blog/${slug}"`), slug);
   }
-  assert.ok(!related.includes('href="/uk/blog/ordinary-coal"'));
+  assert.ok(!related.includes(`href="/${locale}/blog/ordinary-coal"`));
 });
 
 test("the FAQ markup of a guide page repeats the questions the guide shows", async () => {
@@ -209,10 +217,12 @@ test("an unknown guide, or a guide without this language, leaves an ordinary art
   assert.equal(await page("nonsense"), ordinary);
   assert.equal(await page("constructor"), ordinary);
   const untilRelated = (html) =>
-    html.slice(0, html.indexOf(`>${messages.ru.Blog.related}</h2>`));
-  const russian = await page("water", "ru");
-  assert.equal(untilRelated(russian), untilRelated(await page(null, "ru")));
-  assert.match(russian, /href="\/ru\/blog\/ordinary-hookah"/);
+    html.slice(0, html.indexOf(`>${messages[locale].Blog.related}</h2>`));
+  const untranslated = await page("water", {
+    "@/guides/content": { guideContent: () => null }
+  });
+  assert.equal(untilRelated(untranslated), untilRelated(ordinary));
+  assert.ok(untranslated.includes(`href="/${locale}/blog/ordinary-hookah"`));
 
   assert.doesNotMatch(ordinary, /data-guide|<style|currentScript|enhanced/);
   assert.match(ordinary, /<article data-blog-article="true" class="mx-auto/);
@@ -227,7 +237,7 @@ test("an unknown guide, or a guide without this language, leaves an ordinary art
 });
 
 test("the metadata of a guide page comes from the CMS record", async () => {
-  const args = { params: { locale: "uk", slug: SLUG } };
+  const args = { params: { locale, slug: SLUG } };
   const metadata = await pages("assembly").generateMetadata(args);
   assert.deepEqual(metadata, await pages(null).generateMetadata(args));
   assert.equal(metadata.title, "CMS meta title");

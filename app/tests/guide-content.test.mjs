@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { test } from "node:test";
 
+import { guideLocales, guideText, readGuide } from "./support/guide-texts.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -11,29 +12,65 @@ const postcss = appRequire("postcss");
 const load = createLoader({});
 const { GUIDE_IDS, isGuideId } = load(resolve(src, "guides/ids.ts"));
 const { parseArticleFaqAnswer } = load(resolve(src, "utils/articleFaqText.ts"));
-const messages = JSON.parse(
-  readFileSync(new URL("../messages/uk.json", import.meta.url), "utf8")
+const messages = Object.fromEntries(
+  guideLocales.map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+  ])
 );
 
 const GUIDES = {
-  water: { h1: "Скільки води наливати в кальян?", faq: 4, siblings: [] },
-  purge: { h1: "Як працює продувка кальяну?", faq: 4, siblings: [] },
-  heat: { h1: "Чому гірчить кальян і як зменшити жар?", faq: 5, siblings: [] },
+  water: {
+    h1: {
+      uk: "Скільки води наливати в кальян?",
+      ru: "Сколько воды нужно в кальян?"
+    },
+    faq: 4,
+    siblings: []
+  },
+  purge: {
+    h1: {
+      uk: "Як працює продувка кальяну?",
+      ru: "Как работает продувка кальяна?"
+    },
+    faq: 4,
+    siblings: []
+  },
+  heat: {
+    h1: {
+      uk: "Чому гірчить кальян і як зменшити жар?",
+      ru: "Почему горчит кальян и как уменьшить жар?"
+    },
+    faq: 5,
+    siblings: []
+  },
   assembly: {
-    h1: "Як зібрати кальян з нуля?",
+    h1: { uk: "Як зібрати кальян з нуля?", ru: "Как собрать кальян с нуля?" },
     faq: 4,
     siblings: ["water", "heat", "purge"]
   },
   draw: {
-    h1: "Чому кальян погано тягнеться?",
+    h1: {
+      uk: "Чому кальян погано тягнеться?",
+      ru: "Почему кальян плохо тянется?"
+    },
     faq: 4,
     siblings: ["assembly", "purge", "water", "heat"]
   },
-  bong: { h1: "Які бувають бонги і в чому різниця?", faq: 5, siblings: [] }
+  bong: {
+    h1: {
+      uk: "Які бувають бонги і в чому різниця?",
+      ru: "Какие бывают бонги и в чем разница?"
+    },
+    faq: 5,
+    siblings: []
+  }
 };
-
-const read = (id, file) =>
-  readFileSync(resolve(src, "guides", id, file), "utf8");
 
 const parseTags = (html) =>
   [
@@ -55,10 +92,12 @@ const plainText = (html) =>
     .replace(/[ \n]+/g, " ")
     .trim();
 
-const guides = Object.entries(GUIDES).map(([id, expected]) => {
-  const html = read(id, "uk.html");
-  return { id, expected, html, tags: parseTags(html) };
-});
+const guides = Object.entries(GUIDES).flatMap(([id, expected]) =>
+  guideLocales.map((locale) => {
+    const text = guideText(id, locale);
+    return { id, expected, ...text, tags: parseTags(text.html) };
+  })
+);
 
 const questionsOf = (html) => {
   const start = html.indexOf('<section id="questions">');
@@ -89,8 +128,8 @@ test("the guide ids are known by exact value only", () => {
     assert.equal(isGuideId(value), false, String(value));
 });
 
-for (const { id, expected, html, tags } of guides) {
-  test(`${id}: the fragment holds no page chrome, script or outer address`, () => {
+for (const { id, locale, expected, html, tags, faq, strings } of guides) {
+  test(`${id} ${locale}: the fragment holds no page chrome, script or outer address`, () => {
     assert.equal(
       tags.length,
       html.match(/<[a-z]/gi).length,
@@ -112,13 +151,13 @@ for (const { id, expected, html, tags } of guides) {
     );
   });
 
-  test(`${id}: one h1 with the title of the guide`, () => {
+  test(`${id} ${locale}: one h1 with the title of the guide`, () => {
     const headings = [...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/g)];
     assert.equal(tags.filter(({ name }) => name === "h1").length, 1);
-    assert.equal(plainText(headings[0][1]), expected.h1);
+    assert.equal(plainText(headings[0][1]), expected.h1[locale]);
   });
 
-  test(`${id}: ids are unique and free on the site`, () => {
+  test(`${id} ${locale}: ids are unique and free on the site`, () => {
     const ids = tags.flatMap(({ attributes }) => attributes.id ?? []);
     assert.equal(new Set(ids).size, ids.length);
     assert.ok(siteIds.length > 0);
@@ -128,7 +167,7 @@ for (const { id, expected, html, tags } of guides) {
     );
   });
 
-  test(`${id}: every link has a live target`, () => {
+  test(`${id} ${locale}: every link has a live target`, () => {
     const ids = new Set(tags.flatMap(({ attributes }) => attributes.id ?? []));
     const siblings = [];
     for (const { name, attributes } of tags) {
@@ -139,8 +178,8 @@ for (const { id, expected, html, tags } of guides) {
       } else if (href.startsWith("guide:")) {
         siblings.push(href.slice("guide:".length));
       } else {
-        assert.match(href, /^\/uk(\/|$)/);
-        assert.ok(isLiveRoute(messages, href), href);
+        assert.equal(href.split("/")[1], locale, href);
+        assert.ok(isLiveRoute(messages[locale], href), href);
       }
       if (name === "use") assert.match(href, /^#/);
     }
@@ -156,8 +195,45 @@ for (const { id, expected, html, tags } of guides) {
     }
   });
 
+  test(`${id} ${locale}: the FAQ data repeats the questions on the page`, () => {
+    const visible = questionsOf(html);
+    assert.equal(faq.length, expected.faq);
+    assert.deepEqual(
+      faq.map(({ question }) => question),
+      visible.map(({ question }) => question)
+    );
+    faq.forEach(({ answer }, index) => {
+      assert.ok(answer.trim());
+      const parts = parseArticleFaqAnswer(answer, locale).map((paragraph) =>
+        paragraph
+          .map(function render(part) {
+            if (part.kind === "strong")
+              return `<strong>${part.parts.map(render).join("")}</strong>`;
+            return part.kind === "link"
+              ? `<a href="${part.href}">${part.text}</a>`
+              : part.text;
+          })
+          .join("")
+      );
+      assert.deepEqual(
+        parts,
+        visible[index].paragraphs.map((text) =>
+          text
+            .trim()
+            .replace(/&nbsp;/g, "\u00a0")
+            .replace(/[ \n]+/g, " ")
+        )
+      );
+    });
+    assert.ok(
+      strings && typeof strings === "object" && !Array.isArray(strings)
+    );
+  });
+}
+
+for (const id of GUIDE_IDS) {
   test(`${id}: every style rule stays inside the guide`, () => {
-    const css = read(id, "styles.css");
+    const css = readGuide(id, "styles.css");
     assert.doesNotMatch(
       css,
       /@font-face|@page|@import|position:\s*fixed|\p{Script=Cyrillic}/iu
@@ -198,40 +274,86 @@ for (const { id, expected, html, tags } of guides) {
     });
     assert.deepEqual([...used].sort(), [...keyframes].sort());
   });
+}
 
-  test(`${id}: the FAQ data repeats the questions on the page`, () => {
-    const { faq, strings } = JSON.parse(read(id, "uk.json"));
-    const visible = questionsOf(html);
-    assert.equal(faq.length, expected.faq);
-    assert.deepEqual(
-      faq.map(({ question }) => question),
-      visible.map(({ question }) => question)
-    );
-    faq.forEach(({ answer }, index) => {
-      assert.ok(answer.trim());
-      const parts = parseArticleFaqAnswer(answer, "uk").map((paragraph) =>
-        paragraph
-          .map(function render(part) {
-            if (part.kind === "strong")
-              return `<strong>${part.parts.map(render).join("")}</strong>`;
-            return part.kind === "link"
-              ? `<a href="${part.href}">${part.text}</a>`
-              : part.text;
-          })
-          .join("")
-      );
-      assert.deepEqual(
-        parts,
-        visible[index].paragraphs.map((text) =>
-          text
-            .trim()
-            .replace(/&nbsp;/g, "\u00a0")
-            .replace(/[ \n]+/g, " ")
-        )
-      );
-    });
-    assert.ok(
-      strings && typeof strings === "object" && !Array.isArray(strings)
-    );
+const TEXT_ATTRIBUTES =
+  /(\s(?:aria-label|aria-valuetext|title|alt|placeholder|data-label))="[^"]*"/g;
+const placeholders = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join();
+
+/** The fragment without its words: tags, attributes and the places of the texts. */
+const skeleton = (html, locale) =>
+  html.split(/(<[^>]*>)/).map((part) => {
+    if (part.startsWith("<"))
+      return part
+        .replace(TEXT_ATTRIBUTES, '$1=""')
+        .replace(new RegExp(`(\\shref)="/${locale}(?=[/"])`), '$1="/');
+    return part.trim() ? `text ${placeholders(part)}` : part;
+  });
+
+/** The data without its words: keys, lengths, types, and the values that are names for the script. */
+const shape = (value, locale) => {
+  if (Array.isArray(value)) return value.map((item) => shape(item, locale));
+  if (value && typeof value === "object")
+    return Object.entries(value).map(([key, item]) => [
+      key,
+      key === "part" && typeof item === "string" ? item : shape(item, locale)
+    ]);
+  if (typeof value !== "string") return value;
+  const links = [...value.matchAll(/\]\(([^)]*)\)/g)].map(([, href]) =>
+    href.replace(new RegExp(`^/${locale}(?=/|$)`), "")
+  );
+  return `text ${placeholders(value)} ${links}`;
+};
+
+const textAndData = (id, locale) => {
+  const { html, faq, strings } = guideText(id, locale);
+  return { html, data: { faq, strings } };
+};
+
+for (const id of GUIDE_IDS) {
+  test(`${id}: the languages differ in words only`, () => {
+    const uk = textAndData(id, "uk");
+    const ru = textAndData(id, "ru");
+    assert.deepEqual(skeleton(ru.html, "ru"), skeleton(uk.html, "uk"));
+    assert.deepEqual(shape(ru.data, "ru"), shape(uk.data, "uk"));
+    for (const file of ["ru.html", "ru.json"])
+      assert.doesNotMatch(readGuide(id, file), /[іїєґ]/iu, file);
   });
 }
+
+test("the comparison of languages sees one changed tag, attribute, address, key or name", () => {
+  const html =
+    '<p class="a" title="Word"><a href="/uk/coal">Word {n}</a></p><br>';
+  const data = { steps: [{ part: "hose", title: "Word {n}" }] };
+  const same =
+    '<p class="a" title="Other"><a href="/ru/coal">Or {n}</a></p><br>';
+  assert.deepEqual(skeleton(same, "ru"), skeleton(html, "uk"));
+  for (const changed of [
+    same.replace("<br>", ""),
+    same.replace("<br>", "<hr>"),
+    same.replace('class="a"', 'class="b"'),
+    same.replace(' class="a"', ""),
+    same.replace("title=", "alt="),
+    same.replace("/ru/coal", "/uk/coal"),
+    same.replace("/ru/coal", "/ru/bong"),
+    same.replace("{n}", "{m}"),
+    same.replace("Or {n}", "")
+  ])
+    assert.notDeepEqual(skeleton(changed, "ru"), skeleton(html, "uk"), changed);
+
+  const step = { part: "hose", title: "Other {n}" };
+  assert.deepEqual(shape({ steps: [step] }, "ru"), shape(data, "uk"));
+  for (const changed of [
+    { steps: [] },
+    { steps: [step, step] },
+    { steps: [{ ...step, part: "tray" }] },
+    { steps: [{ part: "hose" }] },
+    { steps: [{ ...step, title: "Other" }] },
+    { step: [step] }
+  ])
+    assert.notDeepEqual(
+      shape(changed, "ru"),
+      shape(data, "uk"),
+      JSON.stringify(changed)
+    );
+});

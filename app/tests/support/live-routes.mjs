@@ -50,7 +50,11 @@ const BLOG_SLUGS = new Set([
   "shcho-take-dyfuzor",
   "shcho-take-podik",
   "skilky-koshtuie-podik",
-  "hrynder-svoimy-rukamy"
+  "hrynder-svoimy-rukamy",
+  "skilky-vody-nalyvaty-v-kalian",
+  "produvka-kalianu",
+  "chomu-hirchyt-kalian",
+  "vydy-bonhiv"
 ]);
 const STATIC_PAGES = new Set([
   "",

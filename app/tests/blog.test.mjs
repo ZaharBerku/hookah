@@ -84,10 +84,17 @@ const GUIDE_ROWS = [
   card("guide-old", { publishedOn: "2026-12-27", guide: "bong" }),
   card("plain-old", { publishedOn: "2026-12-26", guide: null })
 ].map((row) => ({ ...row, cover: coverOf(row.slug) }));
-const blogIndex = (locale, rows) =>
+// Every guide has a text in both languages, so a language without one is made up.
+const UKRAINIAN_ONLY = {
+  "@/guides/locales": {
+    hasGuideContent: (guide, locale) => locale === "uk" && Boolean(guide)
+  }
+};
+const blogIndex = (locale, rows, extra) =>
   render(
     setup({
-      strapi: { ...defaultStrapi, [locale]: rows }
+      strapi: { ...defaultStrapi, [locale]: rows },
+      extra
     }).index.default({ params: { locale } })
   );
 const cardSlugs = (html) =>
@@ -101,37 +108,53 @@ const headings = (html, level) =>
 const badges = (html, locale = "uk") =>
   html.split(`>${messages[locale].Blog.guideBadge}</span>`).length - 1;
 
-test("the blog index shows the guides of the locale first, in a section of their own", async () => {
-  const html = await blogIndex("uk", GUIDE_ROWS);
-  const copy = messages.uk.Blog;
+for (const locale of locales)
+  test(`${locale}: the blog index shows the guides first, in a section of their own`, async () => {
+    const html = await blogIndex(locale, GUIDE_ROWS);
+    const copy = messages[locale].Blog;
 
-  assert.deepEqual(headings(html, 2), [copy.guides, copy.articles]);
-  const order = [
-    "guide-new",
-    "guide-old",
-    "plain-new",
-    "plain-mid",
-    "plain-old"
-  ];
-  assert.deepEqual(cardSlugs(html), order);
-  assert.deepEqual(
-    headings(html, 3),
-    order.map((slug) => `Title ${slug}`)
-  );
-  const [guides, others] = html.split(`>${copy.articles}</h2>`);
-  assert.deepEqual(cardSlugs(guides), order.slice(0, 2));
-  assert.equal(badges(guides), 2);
-  assert.equal(badges(others), 0);
+    assert.deepEqual(headings(html, 2), [copy.guides, copy.articles]);
+    const order = [
+      "guide-new",
+      "guide-old",
+      "plain-new",
+      "plain-mid",
+      "plain-old"
+    ];
+    assert.deepEqual(cardSlugs(html), order);
+    assert.deepEqual(
+      headings(html, 3),
+      order.map((slug) => `Title ${slug}`)
+    );
+    const [guides, others] = html.split(`>${copy.articles}</h2>`);
+    assert.deepEqual(cardSlugs(guides), order.slice(0, 2));
+    assert.equal(badges(guides, locale), 2);
+    assert.equal(badges(others, locale), 0);
 
-  const images = [...html.matchAll(/<img [^>]*>/g)].map(([tag]) => tag);
-  assert.deepEqual(
-    images.map((tag) => /fetchPriority="high"/.test(tag)),
-    [true, false, false, false, false]
+    const images = [...html.matchAll(/<img [^>]*>/g)].map(([tag]) => tag);
+    assert.deepEqual(
+      images.map((tag) => /fetchPriority="high"/.test(tag)),
+      [true, false, false, false, false]
+    );
+    assert.deepEqual(
+      images.map((tag) => /loading="lazy"/.test(tag)),
+      [false, false, false, true, true]
+    );
+  });
+
+test("the article list asks for the guide of an article and the newest first", () => {
+  const { GET_ARTICLES_QUERY } = createLoader({})(
+    resolve(src, "query/article.ts")
   );
+  const [list] = GET_ARTICLES_QUERY.definitions[0].selectionSet.selections;
+  const sort = list.arguments.find(({ name }) => name.value === "sort");
   assert.deepEqual(
-    images.map((tag) => /loading="lazy"/.test(tag)),
-    [false, false, false, true, true]
+    sort.value.values.map(({ value }) => value),
+    ["publishedOn:desc", "slug:asc"]
   );
+  const select = (field, name) =>
+    field.selectionSet.selections.find((child) => child.name.value === name);
+  assert.ok(select(select(select(list, "data"), "attributes"), "guide"));
 });
 
 test("a blog of guides only has no empty second section", async () => {
@@ -144,11 +167,13 @@ test("a blog of guides only has no empty second section", async () => {
 });
 
 test("a blog index without a guide in its locale is one plain list", async () => {
-  for (const [locale, rows] of [
-    ["ru", GUIDE_ROWS],
-    ["uk", GUIDE_ROWS.map((row) => ({ ...row, guide: null }))]
+  const plain = GUIDE_ROWS.map((row) => ({ ...row, guide: null }));
+  for (const [locale, rows, extra] of [
+    ["ru", GUIDE_ROWS, UKRAINIAN_ONLY],
+    ["ru", plain],
+    ["uk", plain]
   ]) {
-    const html = await blogIndex(locale, rows);
+    const html = await blogIndex(locale, rows, extra);
     const titles = rows.map(({ title }) => title);
     assert.deepEqual(headings(html, 2), titles, locale);
     assert.deepEqual(headings(html, 3), [], locale);
@@ -158,13 +183,7 @@ test("a blog index without a guide in its locale is one plain list", async () =>
       html,
       /<\/p><\/div><ul class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3"><li><article class="flex flex-col gap-3">/
     );
-    assert.equal(
-      html,
-      await blogIndex(
-        locale,
-        rows.map((row) => ({ ...row, guide: null }))
-      )
-    );
+    assert.equal(html, await blogIndex(locale, plain));
   }
 });
 
@@ -457,6 +476,7 @@ const categorySetup = (options = {}) =>
   setup({
     ...options,
     extra: {
+      ...options.extra,
       "@/componets/pages/ProductsPage": {
         ProductsPage: () => React.createElement("div", { "data-catalog": "" })
       },
@@ -506,13 +526,20 @@ test("category pages show up to three newest articles in the matching locale and
   }
 });
 
-test("the articles of a category page carry the guide badge of their locale", async () => {
+test("the articles of a category page carry the guide badge in a language that has the guide", async () => {
   const rows = [card("guide", { guide: "heat" }), card("plain")];
-  const state = categorySetup({
-    strapi: { ...defaultStrapi, uk: rows, ru: rows }
-  });
-  assert.equal(badges(await renderCategory(state, "coal", "uk")), 1);
-  assert.equal(badges(await renderCategory(state, "coal", "ru"), "ru"), 0);
+  const strapi = { ...defaultStrapi, uk: rows, ru: rows };
+  for (const [extra, russian] of [
+    [undefined, 1],
+    [UKRAINIAN_ONLY, 0]
+  ]) {
+    const state = categorySetup({ strapi, extra });
+    assert.equal(badges(await renderCategory(state, "coal", "uk")), 1);
+    assert.equal(
+      badges(await renderCategory(state, "coal", "ru"), "ru"),
+      russian
+    );
+  }
 });
 
 test("category pages with no matching articles render only their catalog and FAQ", async () => {

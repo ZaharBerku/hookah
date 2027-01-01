@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { test } from "node:test";
 
 import { FakeElement, FakeTarget, installPage } from "./support/fake-dom.mjs";
-import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { guideTest } from "./support/guide-texts.mjs";
+import { createLoader, src } from "./support/load-tsx.mjs";
 
 const { mount } = createLoader({})(resolve(src, "guides/bong/runtime.ts"));
-const { strings } = appRequire(resolve(src, "guides/bong/uk.json"));
+let locale;
+let strings;
+const test = guideTest("bong", (text) => ({ locale, strings } = text));
+const DIFFERENCE = {
+  uk: "Різниця рівнів — 7,6 см",
+  ru: "Разница уровней — 7,6 см"
+};
 const keys = ["straight", "beaker", "bubbler", "mini", "disc", "multi"];
 
 class Node extends FakeElement {
@@ -122,10 +128,7 @@ test("the comparison starts at 120 ml, swaps both sides and stops listening on c
   const cleanup = mount(root, strings);
   assert.ok(root.classes.has("enhanced"));
   assert.equal(root.querySelector("output#amount").value, "120 мл");
-  assert.equal(
-    root.querySelector("#result").textContent,
-    "Різниця рівнів — 7,6 см"
-  );
+  assert.equal(root.querySelector("#result").textContent, DIFFERENCE[locale]);
   const pair = () =>
     ["left", "right"].map((side) => root.querySelector("select#" + side).value);
   assert.deepEqual(pair(), ["straight", "beaker"]);

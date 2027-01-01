@@ -4,6 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 import { freshBuildDir } from "./support/build.mjs";
+import { guideLocales } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
@@ -22,9 +23,10 @@ test("guide content stays out of the client chunks", (t) => {
   // A runtime reads --guide-top by name, so the sheet is known by its declaration.
   const markers = ["article-title", "[data-guide", "--guide-top:"];
   for (const id of GUIDE_IDS) {
-    const { css, faq } = guideContent(id, "uk");
+    const { css } = guideContent(id, "uk");
     if (css.includes(`@keyframes guide-${id}-`)) markers.push(`guide-${id}-`);
-    markers.push(faq[0].question);
+    for (const locale of guideLocales)
+      markers.push(guideContent(id, locale).faq[0].question);
   }
   const chunks = walk(join(buildDir, "static")).filter((file) =>
     /\.(js|css)$/.test(file)

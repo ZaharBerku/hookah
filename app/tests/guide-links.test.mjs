@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { guideLocales, readGuide } from "./support/guide-texts.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
@@ -65,37 +65,46 @@ test("the first article in list order shows a guide", () => {
   assert.deepEqual(guideSlugs([]), new Map());
 });
 
-for (const id of GUIDE_IDS) {
-  test(`${id}: no placeholder is left in the fragment`, () => {
-    const html = readFileSync(resolve(src, "guides", id, "uk.html"), "utf8");
-    const placeholders = [
-      ...html.matchAll(/<a class="related" href="guide:[a-z]+">([^<]*)<\/a>/g)
-    ];
+for (const id of GUIDE_IDS)
+  for (const locale of guideLocales) {
+    test(`${id} ${locale}: no placeholder is left in the fragment`, () => {
+      const html = readGuide(id, `${locale}.html`);
+      const placeholders = [
+        ...html.matchAll(/<a class="related" href="guide:[a-z]+">([^<]*)<\/a>/g)
+      ];
 
-    const all = new Map(GUIDE_IDS.map((guide) => [guide, `article-${guide}`]));
-    const linked = resolveGuideLinks(html, all, "uk");
-    assert.doesNotMatch(linked, /guide:/);
-    assert.equal(plainText(linked), plainText(html));
-    assert.equal(
-      [...linked.matchAll(/href="\/uk\/blog\/article-[a-z]+"/g)].length,
-      placeholders.length
-    );
+      const all = new Map(
+        GUIDE_IDS.map((guide) => [guide, `article-${guide}`])
+      );
+      const linked = resolveGuideLinks(html, all, locale);
+      assert.doesNotMatch(linked, /guide:/);
+      assert.equal(plainText(linked), plainText(html));
+      assert.equal(
+        linked.split(`href="/${locale}/blog/article-`).length - 1,
+        placeholders.length
+      );
 
-    const bare = resolveGuideLinks(html, new Map(), "uk");
-    assert.doesNotMatch(bare, /guide:/);
-    assert.equal(
-      bare,
-      placeholders.reduce(
-        (rest, [anchor]) =>
-          rest.replace(rest.includes(` ${anchor}`) ? ` ${anchor}` : anchor, ""),
-        html
-      )
-    );
-    assert.equal(
-      plainText(bare),
-      plainText(
-        placeholders.reduce((text, [anchor]) => text.replace(anchor, ""), html)
-      )
-    );
-  });
-}
+      const bare = resolveGuideLinks(html, new Map(), locale);
+      assert.doesNotMatch(bare, /guide:/);
+      assert.equal(
+        bare,
+        placeholders.reduce(
+          (rest, [anchor]) =>
+            rest.replace(
+              rest.includes(` ${anchor}`) ? ` ${anchor}` : anchor,
+              ""
+            ),
+          html
+        )
+      );
+      assert.equal(
+        plainText(bare),
+        plainText(
+          placeholders.reduce(
+            (text, [anchor]) => text.replace(anchor, ""),
+            html
+          )
+        )
+      );
+    });
+  }

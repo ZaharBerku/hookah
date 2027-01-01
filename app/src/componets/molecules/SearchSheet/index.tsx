@@ -22,6 +22,7 @@ import { trackSearch } from "@/lib/storefrontAnalytics";
 import { Link, useRouter } from "@/utils/navigation";
 
 import { useProductSearch } from "../MainSearch/useProductSearch";
+import { isSecretArticle, SecretArticleLink } from "../SecretArticle";
 
 const SECTIONS = [
   { key: "hookah", href: "/hookah" },
@@ -45,6 +46,7 @@ const SearchSheet = () => {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
+  const secret = isSecretArticle(value);
   const { data, loading, search, cancel } = useProductSearch();
 
   useEffect(() => {
@@ -70,7 +72,7 @@ const SearchSheet = () => {
 
   const change = (next: string) => {
     setValue(next);
-    search(next);
+    search(isSecretArticle(next) ? next.trim() : next);
   };
 
   const submit = (term: string) => {
@@ -84,6 +86,7 @@ const SearchSheet = () => {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (secret) return submit(value);
     const input = inputRef.current;
     input?.blur();
     input
@@ -153,6 +156,7 @@ const SearchSheet = () => {
       <div className="-mx-2 min-h-24 flex-1 overflow-y-auto overscroll-contain px-2">
         {typed ? (
           <>
+            {secret && <SecretArticleLink onClick={close} />}
             {loading ? (
               <div className="flex justify-center py-10">
                 <Icon type="SpinnerIcon" className="h-10 w-10 animate-spin" />
@@ -195,7 +199,9 @@ const SearchSheet = () => {
                 ))}
               </ul>
             ) : (
-              <p className="py-10 text-center">{tSearch("nothingFound")}</p>
+              !secret && (
+                <p className="py-10 text-center">{tSearch("nothingFound")}</p>
+              )
             )}
           </>
         ) : (

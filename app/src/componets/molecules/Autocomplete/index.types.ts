@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Classes, OptionsType } from "@/utils/types";
 
 export type AutocompleteProps = ComponentProps<"input"> & {
-  options: OptionsType[];
+  options: (OptionsType & { content?: ReactNode })[];
   emptyText: string;
   emptyContent?: ReactNode;
   loadingText?: string;

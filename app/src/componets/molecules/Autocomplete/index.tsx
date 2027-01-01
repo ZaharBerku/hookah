@@ -161,9 +161,16 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       setIsOpen(Boolean(open));
     }, [open]);
 
+    const firstCustomValue = options[0]?.content ? options[0].value : undefined;
+    const previousCustomValue = useRef(firstCustomValue);
     useEffect(() => {
-      setActiveIndex(-1);
-    }, [options, isOpen]);
+      const keepFirst =
+        isOpen &&
+        firstCustomValue &&
+        firstCustomValue === previousCustomValue.current;
+      previousCustomValue.current = firstCustomValue;
+      setActiveIndex((index) => (keepFirst && index === 0 ? 0 : -1));
+    }, [options, isOpen, firstCustomValue]);
 
     useEffect(() => {
       if (activeIndex < 0) return;
@@ -285,32 +292,39 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                           aria-selected={index === activeIndex}
                           onClick={() => handleClick(option)}
                           className={cx(
-                            "px-4 py-2 flex gap-1 items-center text-sm md:text-base hover:bg-gray-100 cursor-pointer",
+                            "cursor-pointer hover:bg-gray-100",
+                            option.content
+                              ? "p-2"
+                              : "px-4 py-2 flex gap-1 items-center text-sm md:text-base",
                             { "bg-gray-100": index === activeIndex }
                           )}
                         >
-                          {option.image && option.alt && (
-                            <div className="min-w-12 h-12 relative">
-                              <img
-                                src={option.image}
-                                loading="lazy"
-                                decoding="async"
-                                alt=""
-                                className="absolute inset-0 h-full w-full"
-                              />
-                            </div>
+                          {option.content ?? (
+                            <>
+                              {option.image && option.alt && (
+                                <div className="min-w-12 h-12 relative">
+                                  <img
+                                    src={option.image}
+                                    loading="lazy"
+                                    decoding="async"
+                                    alt=""
+                                    className="absolute inset-0 h-full w-full"
+                                  />
+                                </div>
+                              )}
+                              <span className="flex flex-col">
+                                {option.label}
+                                {option.price !== undefined && (
+                                  <Price
+                                    price={option.price}
+                                    discount={option.discount ?? 0}
+                                    weight={option.weight}
+                                    className="!text-lg"
+                                  />
+                                )}
+                              </span>
+                            </>
                           )}
-                          <span className="flex flex-col">
-                            {option.label}
-                            {option.price !== undefined && (
-                              <Price
-                                price={option.price}
-                                discount={option.discount ?? 0}
-                                weight={option.weight}
-                                className="!text-lg"
-                              />
-                            )}
-                          </span>
                         </li>
                       );
                     })

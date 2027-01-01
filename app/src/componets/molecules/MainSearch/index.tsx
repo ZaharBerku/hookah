@@ -3,14 +3,21 @@
 import { Button, Icon } from "@/componets/atoms";
 import { Autocomplete } from "@/componets/molecules";
 import { useTranslations } from "next-intl";
-import { ChangeEvent, FormEvent, useRef, useState } from "react";
-import { KeyboardEvent } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  KeyboardEvent,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 
 import { openSearchSheet } from "@/lib/mobileUi";
 import { trackSearch } from "@/lib/storefrontAnalytics";
 import { useRouter } from "@/utils/navigation";
 import { OptionsType } from "@/utils/types";
 
+import { assemblyPath, isSecretArticle, SecretArticle } from "../SecretArticle";
 import { useProductSearch } from "./useProductSearch";
 
 const MainSearch = () => {
@@ -22,6 +29,18 @@ const MainSearch = () => {
   const [open, setOpen] = useState(false);
   const { data, loading, search } = useProductSearch();
 
+  const secret = isSecretArticle(value);
+  const options = useMemo(
+    () =>
+      secret
+        ? [
+            { label: "№ 000", value: assemblyPath, content: <SecretArticle /> },
+            ...(loading ? [] : data)
+          ]
+        : data,
+    [data, loading, secret]
+  );
+
   const handleOptionClick = (option: OptionsType) => {
     router.push(option.value);
     setValue("");
@@ -30,8 +49,9 @@ const MainSearch = () => {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (value) {
-      trackSearch(value);
-      const query = new URLSearchParams({ search: value }).toString();
+      const term = secret ? value.trim() : value;
+      trackSearch(term);
+      const query = new URLSearchParams({ search: term }).toString();
       router.push(`/search?${query}`);
       setValue("");
       setOpen(false);
@@ -39,7 +59,8 @@ const MainSearch = () => {
   };
 
   const handleChangeSearch = (event: ChangeEvent<HTMLInputElement>) => {
-    search(event.target.value);
+    const term = event.target.value;
+    search(isSecretArticle(term) ? term.trim() : term);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -109,9 +130,9 @@ const MainSearch = () => {
           }}
           setCurrentValue={setValue}
           currentValue={value}
-          isLoading={loading}
+          isLoading={loading && !secret}
           full
-          options={data}
+          options={options}
           isRequred
           onChange={handleChangeSearch}
           handleOptionClick={handleOptionClick}

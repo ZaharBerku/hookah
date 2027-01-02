@@ -8,6 +8,8 @@ import {
   effectiveDiscount
 } from "@/utils/helpers/calculeteAmountWithDiscount";
 
+const CATEGORY_TITLE_LIMIT = 65;
+
 type PricedProduct = {
   attributes?: { price?: number | string; discount?: number | string | null };
 };
@@ -102,7 +104,7 @@ export const categoryMetadataText = async (
   const values = { price: String(min) };
   const title = t("titleWithPrice", values);
   return {
-    title: title.length <= 65 ? title : t("title"),
+    title: title.length <= CATEGORY_TITLE_LIMIT ? title : t("title"),
     description:
       withRange && max !== null && max > min
         ? t("descriptionWithRange", { min: String(min), max: String(max) })

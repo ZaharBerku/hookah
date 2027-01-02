@@ -206,6 +206,15 @@ for (const locale of LOCALES) {
       faq,
       intro: lead
     } = pod.Types.kartrydzhi;
+    const category = uk
+      ? "Картриджі для под-систем"
+      : "Картриджи для под-систем";
+    const keyword = uk ? category : "Картридж для пода";
+    assert.equal(title, category);
+    for (const text of [Metadata.title, Metadata.description, lead[0]]) {
+      assert.ok(text.startsWith(keyword), text);
+      assert.match(text, /под-систем/iu);
+    }
     assert.doesNotMatch(
       JSON.stringify([title, Metadata, sections, faq, lead]),
       /vaporesso|вапорессо/iu

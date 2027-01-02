@@ -303,7 +303,7 @@ for (const locale of LOCALES) {
     const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${find(tree, Breadcrumb).props.items.at(-1).name} ${suffix}`
+      `${Bong.title} ${suffix}`
     );
   });
 

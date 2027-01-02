@@ -54,8 +54,8 @@ const loadList = (total, calls = []) => {
   const load = createLoader({
     "@/query/schema": schemaStub,
     "@/lib/server": {
-      cachedQuery: async ({ query, variables }) => {
-        calls.push(variables);
+      cachedQuery: async ({ query, variables, fresh }) => {
+        calls.push({ page: variables.page, fresh });
         return { data: await strapi(query, variables) };
       }
     }
@@ -84,7 +84,63 @@ test("filtered, repeated and single-page overruns are not found", async () => {
       isNotFound,
       JSON.stringify(searchParams)
     );
-    assert.equal(calls.length, 1);
+    const page = Number([searchParams.page].flat().at(-1));
+    assert.deepEqual(calls, [
+      { page, fresh: false },
+      { page, fresh: true }
+    ]);
+  }
+});
+
+test("later pages wait for bounds beyond the browser fallback deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const searchParams of [
+    { page: ["1", "4"], utm_source: "test" },
+    { page: "4", "price.between": "10,100" },
+    { page: "4", sort: "cheap" }
+  ]) {
+    const gate = Promise.withResolvers();
+    const { getInitialProductList } = createLoader({
+      "@/query/schema": schemaStub,
+      "@/lib/server": {
+        cachedQuery: async ({ query, variables }) => {
+          await gate.promise;
+          if (query === PLAIN) {
+            return { data: await plainStrapi(48)(query, variables) };
+          }
+          return {
+            data: {
+              products: { data: [], meta: { pagination: { total: 48 } } },
+              counted: { meta: { pagination: { total: 0 } } }
+            }
+          };
+        }
+      }
+    })(resolve(src, "lib/productList.ts"));
+    const pending = getInitialProductList({ ...route, searchParams });
+    t.mock.timers.tick(3600);
+    gate.resolve();
+    await assert.rejects(pending, isNotFound, JSON.stringify(searchParams));
+  }
+});
+
+test("later pages with extra parameters propagate a failed read", async () => {
+  const { getInitialProductList } = createLoader({
+    "@/lib/server": {
+      cachedQuery: async () => {
+        throw new Error("CMS unavailable");
+      }
+    }
+  })(resolve(src, "lib/productList.ts"));
+  for (const searchParams of [
+    { page: "2", utm_source: "test" },
+    { page: "2", sort: "cheap" },
+    { page: "2", "price.between": "10,100" }
+  ]) {
+    await assert.rejects(
+      getInitialProductList({ ...route, searchParams }),
+      /CMS unavailable/
+    );
   }
 });
 

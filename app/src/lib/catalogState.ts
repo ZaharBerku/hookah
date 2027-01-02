@@ -85,6 +85,11 @@ export const snapshotOf = (state: CatalogState): Publication => [
   stateMs(state)
 ];
 
+export const samePublication = (a: CatalogState, b: CatalogState) =>
+  a.epoch === b.epoch &&
+  a.revision === b.revision &&
+  a.publishedAt === b.publishedAt;
+
 const isNewer = (candidate: CatalogState, current?: CatalogState) =>
   !current ||
   stateMs(candidate) > stateMs(current) ||
@@ -440,6 +445,7 @@ export const currentCatalogState = async (
     signal,
     idleCheck = true,
     brief = false,
+    requireSource = false,
     offline = false
   }: {
     authoritative: boolean;
@@ -449,6 +455,8 @@ export const currentCatalogState = async (
     idleCheck?: boolean;
     // A worker that remembers a state waits for the CMS only as long as an idle check does.
     brief?: boolean;
+    // A legacy or restored CMS answer cannot confirm the worker's newer state.
+    requireSource?: boolean;
     // Never asks the CMS: the remembered state, updated from the shared copy, answers.
     offline?: boolean;
   }
@@ -502,14 +510,18 @@ export const currentCatalogState = async (
         notBefore: notBefore ?? Date.now() - REUSE_MS,
         signal
       });
-      await (brief && memo
+      const source = await (brief && memo
         ? withTimeout(
             confirming,
             TRUST_WAIT_MS,
             "The catalog state did not answer in time"
           )
         : confirming);
-      return effective(cache, { state: memo!.state, confirmed: true });
+      const state = memo!.state;
+      const confirmed =
+        !requireSource ||
+        (isInitialized(source) && samePublication(source, state));
+      return effective(cache, { state, confirmed });
     } catch (error) {
       if (signal?.aborted) throw error;
     }

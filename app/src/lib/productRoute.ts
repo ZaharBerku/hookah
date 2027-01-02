@@ -1,6 +1,10 @@
 import { totalsQuery } from "@/query/totals";
 
-import { catalogReadResult } from "@/lib/catalogRead";
+import {
+  catalogReadResult,
+  confirmCatalogPublication
+} from "@/lib/catalogRead";
+import { samePublication } from "@/lib/catalogState";
 import { readProductRoute, sourcePath } from "@/lib/productRouteSource";
 import { fetchCatalogData } from "@/lib/server";
 import { formerBrand, parseOdId } from "@/utils/seo/productRoute";
@@ -39,7 +43,7 @@ export const findProductRoute = async (
   if (number === undefined) return { current: true };
   const former =
     fresh && verifyRetirement && !storedOnly && formerBrand(compositeId);
-  const { value, current, confirmed } = await catalogReadResult<RouteAnswer>({
+  const result = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
     identities: ({ path }) => [
@@ -73,22 +77,43 @@ export const findProductRoute = async (
       storeWhen: (value) => (!value.exact && value.path ? "store" : "known")
     }
   });
+  const { value, current, state, confirmed } = result;
   const path = value.path ?? undefined;
   if (former && !path && current && confirmed) {
     const [category, slug] = former;
-    const { brand } = await fetchCatalogData(
-      RETIRED_BRAND_TOTAL,
-      {
-        locale,
-        brand: {
-          category: { name: { eq: category } },
-          brand: { slug: { eq: slug } }
+    const count = await catalogReadResult<number>({
+      key: ["retired-brand-total", locale, category, slug],
+      scopes: ["lists"],
+      fresh: true,
+      waitForState: true,
+      waitForLoad: true,
+      signal,
+      load: async (loadSignal) => {
+        const { brand } = await fetchCatalogData(
+          RETIRED_BRAND_TOTAL,
+          {
+            locale,
+            brand: {
+              category: { name: { eq: category } },
+              brand: { slug: { eq: slug } }
+            }
+          },
+          loadSignal
+        );
+        const total = brand?.meta?.pagination?.total;
+        if (!Number.isInteger(total) || total < 0) {
+          throw new Error("Strapi returned an invalid brand total");
         }
-      },
-      signal
-    );
-    const total = brand?.meta?.pagination?.total;
-    if (Number.isInteger(total) && total > 0) {
+        return total;
+      }
+    });
+    if (
+      count.current &&
+      count.confirmed &&
+      count.value > 0 &&
+      samePublication(state, count.state) &&
+      (await confirmCatalogPublication(state, signal))
+    ) {
       return { current: true, retired: true };
     }
   }

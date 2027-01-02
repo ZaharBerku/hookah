@@ -265,6 +265,31 @@ const texts = (tree) => [
 const render = (file, locale, params, searchParams) =>
   loadRoute(file).default({ params: { locale, ...params }, searchParams });
 
+test("top products only falls back to the browser on the first page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const delayed = Promise.withResolvers();
+  const page = loadRoute(
+    "app/[locale]/top-products/page.tsx",
+    messages,
+    async (request) => {
+      await delayed.promise;
+      return answer(request);
+    }
+  ).default;
+  const read = (pageNumber) =>
+    page({ params: { locale: "uk" }, searchParams: { page: pageNumber } });
+  const first = read(["4", "1"]);
+  const last = read("3");
+  const overrun = assert.rejects(read(["1", "4"]), /NEXT_NOT_FOUND/);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(3000);
+  assert.equal(list(await first).props.initialList, null);
+  t.mock.timers.tick(600);
+  delayed.resolve();
+  await overrun;
+  assert.equal(list(await last).props.initialList.pagination.page, 3);
+});
+
 const WITHOUT_ITEM_LIST = ["top products", "new products", "discount products"];
 for (const [name, file, params] of ROUTES.filter(
   ([name]) => !WITHOUT_ITEM_LIST.includes(name)

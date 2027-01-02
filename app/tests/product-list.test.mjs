@@ -164,8 +164,69 @@ test("the first page is fetched with route and URL filters and keyed by them", a
   assert.equal(calls[0].projection, true);
 });
 
+test("a later page stops an outstanding confirmation at the original deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const first = Promise.withResolvers();
+  let confirming;
+  const { getInitialProductList } = setUp(async ({ fresh, signal }) => {
+    if (!fresh) return first.promise;
+    confirming = signal;
+    return new Promise(() => {});
+  });
+  const result = assert.rejects(
+    getInitialProductList({
+      locale: "uk",
+      category: "coal",
+      searchParams: { page: "2" }
+    }),
+    /timed out/
+  );
+  t.mock.timers.tick(38_500);
+  first.resolve({
+    data: {
+      products: { data: [], meta: { pagination: { pageCount: 1, total: 48 } } }
+    },
+    stale: true
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1500);
+  await result;
+  assert.equal(confirming?.aborted, true);
+});
+
+test("a later page and its short metadata read share one start time in either order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const metadataFirst of [true, false]) {
+    const { calls, getInitialProductList, getListingSnapshot } = setUp(
+      () => new Promise(() => {})
+    );
+    const input = {
+      locale: "uk",
+      category: "coal",
+      searchParams: { page: "2", utm_source: "test" }
+    };
+    const page = () => getInitialProductList(input);
+    const meta = () => getListingSnapshot(input);
+    const first = metadataFirst ? meta() : page();
+    t.mock.timers.tick(2000);
+    const second = metadataFirst ? page() : meta();
+    t.mock.timers.tick(1000);
+    const missing = { list: null, robots: undefined };
+    assert.deepEqual(await (metadataFirst ? first : second), missing);
+    assert.deepEqual(await meta(), missing);
+    assert.equal(calls.length, 2);
+    const error = assert.rejects(metadataFirst ? second : first, /timed out/);
+    t.mock.timers.tick(37_000);
+    await error;
+    assert.deepEqual(await meta(), missing);
+    assert.equal(calls.length, 2);
+  }
+});
+
 test("only a list filtered by the URL is a bounded projection", async () => {
-  const { calls, getInitialProductList } = setUp(async () => answer);
+  const { calls, getInitialProductList } = setUp(async () => ({
+    data: { ...answer.data, counted: { meta: { pagination: { total: 0 } } } }
+  }));
   await getInitialProductList({
     locale: "uk",
     category: "tobacco",

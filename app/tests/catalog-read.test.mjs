@@ -209,7 +209,7 @@ const createWorld = () => {
     strapi.calls.push(call);
     if (strapi.gate) await strapi.gate.promise;
     init.signal?.throwIfAborted();
-    if (strapi.raw) return Response.json(strapi.raw(call));
+    if (strapi.raw) return Response.json(await strapi.raw(call));
     const answer = strapi.answer(call);
     if (answer instanceof Error) throw answer;
     if (answer instanceof Response) return answer;
@@ -812,7 +812,12 @@ test("an idle worker whose state request hangs answers within a bound from the s
     })
   );
   assert.ok(performance.now() - started < 1000);
-  assert.deepEqual(value, { value: "loaded", current: true, confirmed: false });
+  assert.deepEqual(value, {
+    value: "loaded",
+    current: true,
+    state: world.catalog.get(),
+    confirmed: false
+  });
   gate.resolve();
 });
 
@@ -890,6 +895,114 @@ test("a warm worker waits for slow publication confirmation before reporting a r
   assert.deepEqual(
     world.strapi.calls.slice(1).map(({ operation }) => operation),
     ["GetProductRoute", "GetRetiredBrandTotal"]
+  );
+});
+
+const retiredId = "621-kalyan-karma-3-0-clear-walnut";
+const checkRetirement = async (worker) =>
+  (
+    await worker.request(() =>
+      worker.route.findProductRoute("uk", retiredId, {
+        fresh: true,
+        verifyRetirement: true
+      })
+    )
+  ).value;
+const missingRoute = {
+  data: { productRoute: { exact: null, byNumber: null } }
+};
+const brandCount = (total) => ({
+  data: { brand: { meta: { pagination: { total } } } }
+});
+
+test("retirement counts from overlapping publications never share an Apollo request", async () => {
+  const world = createWorld();
+  const worker = world.worker();
+  const gate = Promise.withResolvers();
+  let first = true;
+  world.strapi.raw = async ({ operation }) => {
+    if (operation === "GetProductRoute") return missingRoute;
+    if (first) {
+      first = false;
+      await gate.promise;
+      return brandCount(49);
+    }
+    return brandCount(0);
+  };
+  const pending = checkRetirement(worker);
+  await until(() => !first);
+  world.catalog.publish({ all: true });
+  const overlap = checkRetirement(worker);
+  await until(() => world.strapi.calls.length >= 3);
+  gate.resolve();
+  const answers = await Promise.all([pending, overlap]);
+  await world.settled();
+  answers.push(await checkRetirement(worker));
+  assert.deepEqual(
+    answers.map((answer) => answer.retired),
+    [undefined, undefined, undefined]
+  );
+  assert.deepEqual(
+    world.strapi.calls
+      .filter(({ operation }) => operation === "GetRetiredBrandTotal")
+      .map(({ revision }) => revision?.split(":")[0]),
+    ["1", "2"]
+  );
+});
+
+test("a retirement requires the original publication after a positive brand count", async () => {
+  console.error = () => {};
+  for (const change of ["relisted", "offline", "restored"]) {
+    const world = createWorld();
+    const worker = world.worker();
+    const older = world.catalog.get();
+    world.catalog.publish({ all: true });
+    const byNumber = {
+      number: 621,
+      compositeId: "621-new",
+      path: ["hookah", "karma", "621-new"]
+    };
+    let listed = false;
+    world.strapi.raw = ({ operation }) => {
+      if (operation === "GetProductRoute") {
+        return listed
+          ? { data: { productRoute: { exact: null, byNumber } } }
+          : missingRoute;
+      }
+      if (change === "offline") world.setStateDown(true);
+      if (change === "restored") world.catalog.set(older);
+      if (change === "relisted") {
+        listed = true;
+        world.catalog.publish({ products: [{ odId: 621 }] });
+      }
+      return brandCount(1);
+    };
+    assert.equal((await checkRetirement(worker)).retired, undefined, change);
+    if (listed) {
+      assert.deepEqual(await checkRetirement(worker), {
+        path: byNumber.path,
+        current: true
+      });
+    }
+  }
+});
+
+test("a change to another product invalidates the retirement count but keeps the path", async () => {
+  const world = createWorld();
+  const worker = world.worker();
+  let total = 49;
+  world.strapi.raw = ({ operation }) =>
+    operation === "GetProductRoute" ? missingRoute : brandCount(total);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await checkRetirement(worker)).retired, true);
+    await world.settled();
+  }
+  total = 0;
+  world.catalog.publish({ products: [{ odId: 626 }] });
+  assert.equal((await checkRetirement(worker)).retired, undefined);
+  assert.deepEqual(
+    world.strapi.calls.map(({ operation }) => operation),
+    ["GetProductRoute", "GetRetiredBrandTotal", "GetRetiredBrandTotal"]
   );
 });
 
@@ -1324,6 +1437,111 @@ test("a split list page past its in-stock part is stored and served while the so
     (await visitList(world, world.worker(), third)).products,
     48
   );
+});
+
+test("a memoized overrun is checked again immediately after a publication", async () => {
+  const world = createWorld();
+  const worker = world.worker();
+  let total = 48;
+  world.strapi.raw = () => ({
+    data: {
+      products: {
+        data: total === 49 ? [hookahCard(49)] : [],
+        meta: {
+          pagination: {
+            page: 2,
+            pageSize: 48,
+            pageCount: total === 49 ? 2 : 1,
+            total
+          }
+        }
+      }
+    }
+  });
+  const read = () =>
+    worker.attempt(
+      () =>
+        worker.list.getInitialProductList({
+          locale: "uk",
+          category: "coal",
+          searchParams: { page: "2" }
+        }),
+      { isr: false }
+    );
+  assert.ok(isNotFound((await read()).error));
+  await world.settled();
+  assert.ok(isNotFound((await read()).error));
+  assert.equal(world.strapi.calls.length, 1);
+  world.catalog.publish({ products: [cola] });
+  total = 49;
+  assert.deepEqual((await read()).value?.products, [hookahCard(49)]);
+  const reads = world.stateCalls.length;
+  assert.equal((await read()).value.products.length, 1);
+  assert.equal(world.stateCalls.length, reads);
+  assert.equal(world.strapi.calls.length, 2);
+});
+
+test("a late state check can confirm a listing overrun after the short idle wait", async () => {
+  const world = splitListWorld({ headTotal: 40, tailTotal: 0 });
+  const worker = world.worker();
+  await brands(worker);
+  await world.settled();
+  Date.now = () => originalNow() + 5000;
+  const send = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const response = await send(input, init);
+    if (new URL(String(input)).pathname === STATE_PATH) await sleep(700);
+    return response;
+  };
+  const { error } = await worker.attempt(
+    () =>
+      worker.list.getInitialProductList({
+        locale: "uk",
+        category: "hookah",
+        brandSlug: "karma",
+        searchParams: { page: "2" }
+      }),
+    { isr: false }
+  );
+  assert.ok(isNotFound(error), String(error));
+  assert.equal(world.strapi.calls.length, 2);
+});
+
+test("a listing overrun joins the same refresh after the short fallback wait", async (t) => {
+  const world = splitListWorld({ headTotal: 48, tailTotal: 0 });
+  const worker = world.worker();
+  const read = () =>
+    worker.attempt(
+      () =>
+        worker.list.getInitialProductList({
+          locale: "uk",
+          category: "hookah",
+          searchParams: { page: "2" }
+        }),
+      { isr: false }
+    );
+  assert.ok(isNotFound((await read()).error));
+  await world.settled();
+  await world.publish({ all: true }, worker);
+  await brands(worker);
+  await world.settled();
+  world.hold();
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = read();
+  await new Promise((resolve) => setImmediate(resolve));
+  elapsed = 2100;
+  t.mock.timers.tick(elapsed);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(500);
+  world.release();
+  assert.ok(isNotFound((await pending).error));
+  const orders = world.strapi.calls.filter(
+    ({ operation }) => operation === "GetProductsOrder"
+  );
+  assert.equal(orders.length, 2);
+  assert.notEqual(orders[0].revision, orders[1].revision);
 });
 
 test("a brand with only shafts or sold-out products is stored; an empty list or a page past the end is not", async () => {

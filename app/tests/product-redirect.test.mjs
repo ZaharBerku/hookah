@@ -237,6 +237,7 @@ const setUpRoute = ({ answer } = {}) => {
   const hooks = {};
   const route = createLoader({
     "@/lib/catalogState": {
+      ...createLoader({})(join(src, "lib/catalogState.ts")),
       CACHE_ONE_YEAR: 31_536_000,
       catalogKeyPrefix: () => [],
       catalogNow: () => Date.now(),
@@ -952,11 +953,29 @@ test("a stale absence, failed lookup or empty brand never redirects a retired pa
   assert.equal(await request(path), undefined);
   world.hooks.confirmed = true;
   for (const total of [0, null, "49", -1]) {
+    world.state.publish({ products: [{ odId: 626 }] });
     world.hooks.brandTotal = () => total;
     assert.equal(await request(path), undefined);
   }
+  world.state.publish({ products: [{ odId: 626 }] });
   world.hooks.brandTotal = () => {
     throw new Error("offline");
+  };
+  assert.equal(await request(path), undefined);
+});
+
+test("a retirement outside a render still checks the publication after the count", async (t) => {
+  const path = `/uk/hookah/karma/${RETIRED}`;
+  const { request, world } = retiredFixture(t);
+  world.hooks.brandTotal = () => {
+    world.state.set({ ...world.state.get(), epoch: "replaced" });
+    return 49;
+  };
+  assert.equal(await request(path), undefined);
+  world.state.publish({ products: [{ odId: 626 }] });
+  world.hooks.brandTotal = () => {
+    world.hooks.confirmed = false;
+    return 49;
   };
   assert.equal(await request(path), undefined);
 });
@@ -1408,6 +1427,8 @@ test("only product and listing paths are treated as catalog pages", () => {
     "/uk/blog/vybir-vuhillya",
     "/uk/tobacco/darkside/cola",
     "/en/hookah",
+    "/en/top-products",
+    "/uk/discount-products/extra",
     "/uk/cached-listing/hookah"
   ]) {
     assert.equal(isCatalogPagePath(path), false, path);

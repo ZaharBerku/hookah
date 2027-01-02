@@ -105,7 +105,14 @@ export const fetchCatalogData = async (
 
 type ReadSettings = Pick<
   CatalogReadOptions<any>,
-  "scopes" | "pageTags" | "signal" | "storeWhen" | "identities" | "fresh"
+  | "scopes"
+  | "pageTags"
+  | "signal"
+  | "storeWhen"
+  | "identities"
+  | "fresh"
+  | "waitForState"
+  | "waitForLoad"
 >;
 
 const hasRows = (data: Record<string, any>) =>

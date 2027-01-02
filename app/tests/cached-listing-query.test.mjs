@@ -169,6 +169,23 @@ test("a city selection still moves its list parameters away and keeps the rest",
   await cached("/uk/hookah/kyiv?utm_source=x");
 });
 
+test("only exact localized promo HEAD requests bypass the page render", async () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const promo of ["top-products", "new-products", "discount-products"]) {
+      const path = `/${locale}/${promo}`;
+      for (const url of [path, path + "?page=999"]) {
+        const response = await middleware(request(url, { method: "HEAD" }));
+        assert.equal(response.status, 200, url);
+        assert.equal(response.body, null, url);
+        assert.equal(response.headers.get("x-middleware-rewrite"), null, url);
+        assert.match(response.headers.get("cache-control"), /must-revalidate/);
+        await rendered(url);
+      }
+      await rendered(path + "/other", { method: "HEAD" });
+    }
+  }
+});
+
 test("overruns reach the selection page without a redirect or a cached first page", async () => {
   for (const locale of ["uk", "ru"]) {
     for (const path of [

@@ -78,7 +78,21 @@ const HEADERS = {
   accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"
 };
 
-function normalize(href, base) {
+const local = /^(?:localhost|.+\.localhost|127\..+|0\.0\.0\.0|\[::1\])$/.test(start.hostname);
+const bare = start.hostname.replace(/^www\./, "");
+const storeHost = "hookahstore.com.ua";
+const store =
+  bare === storeHost || (local && (ALSO_HOSTS.has(storeHost) || ALSO_HOSTS.has("www." + storeHost)));
+const expectedEntry = bare === storeHost ? `https://${storeHost}/uk` : null;
+const entryUrls = local
+  ? [start.origin + "/"]
+  : [`http://${bare}/`, `https://${bare}/`, `http://www.${bare}/`, `https://www.${bare}/`];
+const isStoreVariant = (u) =>
+  store && (u.hostname === "www." + storeHost || (u.hostname === storeHost && u.protocol === "http:"));
+const allowedEntry = (u) => !u.username && !u.password && entryUrls.includes(u.origin + "/");
+const storeIssues = new Map();
+
+function normalize(href, base, kind) {
   let u;
   try {
     u = new URL(href, base);
@@ -86,12 +100,17 @@ function normalize(href, base) {
     return null;
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  if (ALSO_HOSTS.has(u.host)) {
+  u.hash = "";
+  if (isStoreVariant(u)) {
+    const issue = storeIssues.get(u.href) ?? { kinds: new Set(), sources: new Set() };
+    issue.kinds.add(kind);
+    issue.sources.add(short(base));
+    storeIssues.set(u.href, issue);
+  } else if (ALSO_HOSTS.has(u.host)) {
     u.protocol = start.protocol;
     u.hostname = start.hostname;
     u.port = start.port;
   }
-  u.hash = "";
   return u;
 }
 const sameSite = (u) => u.origin === start.origin;
@@ -107,7 +126,7 @@ const short = (url) => {
   }
 };
 
-const targetUrls = list("targets").map((t) => normalize(t, start.origin + "/")?.href ?? t);
+const targetUrls = list("targets").map((t) => normalize(t, start.origin + "/", "target")?.href ?? t);
 
 function readBaseline(path) {
   let data;
@@ -299,7 +318,7 @@ async function load(url, depth) {
     rec.status = res.status;
     const loc = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && loc) {
-      rec.redirectTo = normalize(loc, url)?.href ?? null;
+      rec.redirectTo = normalize(loc, url, "redirect")?.href ?? null;
       await res.body?.cancel();
       return rec;
     }
@@ -310,16 +329,16 @@ async function load(url, depth) {
     }
     const doc = parseHtml(await res.text());
     rec.parsed = true;
-    rec.canonical = doc.canonical ? normalize(doc.canonical, url)?.href ?? null : null;
+    rec.canonical = doc.canonical ? normalize(doc.canonical, url, "canonical")?.href ?? null : null;
     const robots = new Set([...doc.robots, res.headers.get("x-robots-tag") || ""].flatMap(robotsDirectives));
     rec.noindex = robots.has("noindex") || robots.has("none");
     const nofollow = robots.has("nofollow") || robots.has("none");
     rec.hreflang = doc.hreflang;
     for (const l of doc.links) {
-      const u = normalize(l.href, url);
+      const u = normalize(l.href, url, "link");
       if (!u) continue;
       rec.aTotal++;
-      if (!sameSite(u)) {
+      if (!sameSite(u) && !isStoreVariant(u)) {
         rec.external++;
         continue;
       }
@@ -413,14 +432,19 @@ if (!first.parsed && !first.redirectTo) {
 
 const statusOnly = [...outside].filter(([url]) => !pages.has(url)).sort((a, b) => b[1] - a[1]);
 const outsideStatus = new Map();
-const outsideTop = statusOnly.slice(0, OUTSIDE_LIMIT).map(([url]) => url);
+const probeable = statusOnly.filter(([url]) => {
+  const u = new URL(url);
+  return sameSite(u) || (start.origin === `https://${storeHost}` && allowedEntry(u));
+});
+const outsideTop = probeable.slice(0, OUTSIDE_LIMIT).map(([url]) => url);
 await pool(outsideTop, async (url) => {
   const rec = { url, status: 0, redirectTo: null, error: null };
   try {
     const res = await request(url);
     rec.status = res.status;
     const loc = res.headers.get("location");
-    if (res.status >= 300 && res.status < 400 && loc) rec.redirectTo = normalize(loc, url)?.href ?? null;
+    if (res.status >= 300 && res.status < 400 && loc)
+      rec.redirectTo = normalize(loc, url, "redirect")?.href ?? null;
     await res.body?.cancel();
   } catch (e) {
     rec.error = errText(e);
@@ -545,8 +569,13 @@ if (truncated) incomplete.push(`Crawl capped by --max ${MAX}`);
 const unreadable = all.filter(unavailable);
 if (unreadable.length) incomplete.push(`Unavailable crawl URLs: ${unreadable.length}`);
 const graphComplete = !incomplete.length;
-if (outsideTop.length < statusOnly.length) {
-  incomplete.push(`Checked ${outsideTop.length} of ${statusOnly.length} status-only URLs (--outside-limit)`);
+if (probeable.length < statusOnly.length) {
+  incomplete.push(
+    `Noncanonical store URLs outside allowed origins, not requested: ${statusOnly.length - probeable.length}`
+  );
+}
+if (outsideTop.length < probeable.length) {
+  incomplete.push(`Checked ${outsideTop.length} of ${probeable.length} status-only URLs (--outside-limit)`);
 }
 const outsideErrors = [...outsideStatus.values()].filter(unavailable);
 if (outsideErrors.length) incomplete.push(`Unavailable status-only URLs: ${outsideErrors.length}`);
@@ -561,7 +590,7 @@ async function readSitemap(url, level = 0, redirects = 0) {
     if (res.status !== 200) {
       await res.body?.cancel();
       const loc = res.headers.get("location");
-      const dest = loc && normalize(loc, url);
+      const dest = loc && normalize(loc, url, "redirect");
       if (res.status >= 300 && res.status < 400 && dest && sameSite(dest) && redirects < 7) {
         return readSitemap(dest.href, level, redirects + 1);
       }
@@ -570,7 +599,9 @@ async function readSitemap(url, level = 0, redirects = 0) {
     }
     const xml = await res.text();
     const index = /<sitemapindex\b/i.test(xml);
-    const locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => normalize(decode(m[1]), url));
+    const locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) =>
+      normalize(decode(m[1]), url, "sitemap")
+    );
     const entries = xml.match(index ? /<sitemap\b/gi : /<url\b/gi);
     const closed = index ? /<\/sitemapindex>/i : /<urlset\b[^>]*>[\s\S]*<\/urlset>/i;
     if (!locs.length || entries?.length > locs.length || !closed.test(xml)) {
@@ -598,16 +629,6 @@ const notInSitemap = sitemapComplete
   ? nodes.filter((p) => indexable(p) && !new URL(p.url).search && !sitemapSet.has(p.url)).length
   : null;
 
-const local = /^(?:localhost|.+\.localhost|127\..+|0\.0\.0\.0|\[::1\])$/.test(start.hostname);
-const bare = start.hostname.replace(/^www\./, "");
-const storeHost = "hookahstore.com.ua";
-const store =
-  bare === storeHost || (local && (ALSO_HOSTS.has(storeHost) || ALSO_HOSTS.has("www." + storeHost)));
-const expectedEntry = bare === storeHost ? `https://${storeHost}/uk` : null;
-const entryUrls = local
-  ? [start.origin + "/"]
-  : [`http://${bare}/`, `https://${bare}/`, `http://www.${bare}/`, `https://www.${bare}/`];
-
 async function chain(url) {
   const hops = [];
   let cur = url;
@@ -618,8 +639,9 @@ async function chain(url) {
       const loc = res.headers.get("location");
       if (res.status >= 300 && res.status < 400 && loc) {
         hops.push(res.status);
-        const dest = local ? normalize(loc, cur) : new URL(loc, cur);
+        const dest = local ? normalize(loc, cur, "redirect") : new URL(loc, cur);
         if (local && (!dest || !sameSite(dest))) throw new Error("Redirect leaves the local origin");
+        if (!local && store && !allowedEntry(dest)) throw new Error("Redirect leaves the store origins");
         cur = dest.href;
         continue;
       }
@@ -743,6 +765,24 @@ listUp(
     `${short(x.to)} → ${x.status} → ${short(x.final)} · hops: ${x.hops} · sources: ${fmt(x.sources)} (e.g. ${x.sample[0]})`
 );
 if (redirectList.length) critical.push(`Internal links to redirects: ${redirectList.length} URLs`);
+const noncanonicalStoreUrls = [...storeIssues]
+  .map(([url, { kinds, sources }]) => ({
+    url,
+    kinds: [...kinds].sort(),
+    sources: sources.size,
+    sample: [...sources].sort().slice(0, 3),
+    status: lookup(url)?.status ?? null
+  }))
+  .sort((a, b) => a.url.localeCompare(b.url));
+if (noncanonicalStoreUrls.length) {
+  const message = `Noncanonical store URLs: ${noncanonicalStoreUrls.length}`;
+  critical.push(message);
+  say(message);
+  listUp(noncanonicalStoreUrls, ({ url, status, kinds, sample }) => {
+    const result = status === null ? "not requested" : status ? "HTTP " + status : "request failed";
+    return `${url} · ${result} · ${kinds.join(", ")} (e.g. ${sample[0]})`;
+  });
+}
 say();
 
 const brokenList = [...toBroken.values()].sort((a, b) => b.sources - a.sources);
@@ -884,6 +924,7 @@ const report = {
     weakPages: weak.length,
     weakProducts: weakProducts.length,
     linksToRedirects: redirectList.length,
+    noncanonicalStoreUrls: noncanonicalStoreUrls.length,
     linksToBroken: broken.length,
     linksToGone: gone.length,
     noCanonical: noCanonical.length,
@@ -905,6 +946,7 @@ const report = {
   entry,
   targets,
   linksToRedirects: redirectList,
+  noncanonicalStoreUrls,
   linksToBroken: broken,
   linksToGone: gone,
   foreignCanonical: foreignCanonical.map((p) => ({ url: p.url, canonical: p.canonical })),

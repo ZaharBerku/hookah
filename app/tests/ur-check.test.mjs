@@ -242,6 +242,169 @@ test("robots metadata and headers keep directive values separate from index and 
   assert.equal(report.targets[0].inlinks, 3);
 });
 
+const storeHost = "hookahstore.com.ua";
+const shop = "https://" + storeHost;
+const httpShop = "http://" + storeHost;
+const wwwShop = "https://www." + storeHost;
+const shopRoutes = () => ({
+  "/": { status: 308, headers: { location: shop + "/uk" } },
+  "/uk": {
+    canonical: shop + "/uk",
+    body: `<a href="${shop}/uk/bong">Bong</a>`
+  },
+  "/uk/bong": { canonical: shop + "/uk/bong" },
+  "/sitemap.xml": sitemap(shop + "/uk", shop + "/uk/bong")
+});
+
+for (const local of [true, false]) {
+  const mode = local ? "local alias" : "public HTTPS";
+  const args = local ? ["/uk", "--also-host", storeHost] : [shop + "/uk"];
+  test(`${mode}: HTTP and www links fail without inventing redirects or contacting unrelated origins`, async (t) => {
+    const routes = shopRoutes();
+    const { requests, run, origin } = await fixture(t, routes);
+    const control = await run(...args, "--targets", shop + "/uk/bong");
+    assert.equal(control.code, 0, control.stderr + control.stdout);
+    assert.equal(control.report.targets[0].inlinks, 1);
+    const http = httpShop + "/uk/bong";
+    const www = wwwShop + "/uk/bong?sort=price";
+    const port = httpShop + ":8080/uk/bong";
+    routes["/uk"].body += `<a href="${http}#part">HTTP</a>
+      <a rel="nofollow" href="${www}">WWW</a><a href="${port}">Other port</a>`;
+    routes[http] = { status: 308, headers: { location: shop + "/uk/bong" } };
+    routes[www] = "";
+    const { code, report, stdout } = await run(...args);
+    assert.equal(code, 1);
+    assert.match(stdout, /noncanonical store/i);
+    assert.equal(report.summary.noncanonicalStoreUrls, 3);
+    const issues = new Map(
+      report.noncanonicalStoreUrls.map((issue) => [issue.url, issue])
+    );
+    assert.equal(issues.get(http).status, local ? null : 308);
+    assert.equal(issues.get(www).status, local ? null : 200);
+    assert.equal(issues.get(port).status, null);
+    assert.equal(report.summary.statusOnlyUrls, 3);
+    assert.equal(report.summary.statusOnlyChecked, local ? 0 : 2);
+    assert.equal(report.meta.baselineComplete, false);
+    assert.deepEqual(issues.get(http).kinds, ["link"]);
+    assert.deepEqual(issues.get(http).sample, ["/uk"]);
+    assert.deepEqual(
+      report.linksToRedirects.map(({ to }) => to),
+      local ? [] : [http]
+    );
+    assert.equal(requests.includes(port), false);
+    if (local) {
+      assert.ok(requests.every((url) => new URL(url).origin === origin));
+      assert.match(stdout, /not requested/i);
+    }
+  });
+
+  test(`${mode}: a noncanonical store canonical fails even without a target`, async (t) => {
+    const routes = shopRoutes();
+    routes["/uk"].canonical = httpShop + "/uk";
+    routes["/uk/bong"].canonical = wwwShop + "/uk/bong";
+    const { requests, run, origin } = await fixture(t, routes);
+    const { code, report } = await run(...args);
+    assert.equal(code, 1);
+    assert.deepEqual(
+      report.foreignCanonical.map(({ canonical }) => canonical),
+      [httpShop + "/uk", wwwShop + "/uk/bong"]
+    );
+    assert.deepEqual(report.linksToRedirects, []);
+    assert.equal(report.summary.noncanonicalStoreUrls, 2);
+    assert.ok(
+      report.noncanonicalStoreUrls.every(
+        (issue) => issue.status === null && issue.kinds.includes("canonical")
+      )
+    );
+    if (local)
+      assert.ok(requests.every((url) => new URL(url).origin === origin));
+  });
+}
+
+test("public entry checks allow two permanent hops within store origins and stop at a foreign redirect", async (t) => {
+  const routes = shopRoutes();
+  const wwwHttpRoot = "http://www." + storeHost + "/";
+  routes[wwwHttpRoot] = { status: 301, headers: { location: wwwShop + "/" } };
+  const { run, requests } = await fixture(t, routes);
+  const two = await run(shop + "/uk");
+  assert.equal(two.code, 0);
+  assert.deepEqual(
+    two.report.entry.find((e) => e.url === wwwHttpRoot).hops,
+    [301, 308]
+  );
+  routes[wwwShop + "/"] = { status: 308, headers: { location: shop + "/" } };
+  const three = await run(shop + "/uk");
+  assert.equal(three.code, 1);
+  assert.deepEqual(
+    three.report.entry.find((e) => e.url === wwwHttpRoot).hops,
+    [301, 308, 308]
+  );
+  const other = "https://elsewhere.test/uk";
+  routes[wwwShop + "/"].headers.location = other;
+  const blocked = await run(shop + "/uk");
+  assert.equal(blocked.code, 2);
+  assert.equal(blocked.report.meta.complete, false);
+  assert.equal(requests.includes(other), false);
+});
+
+test("local store aliases preserve bad sitemap and redirect destinations, including status-only responses", async (t) => {
+  const routes = shopRoutes();
+  const http = httpShop + "/uk/old";
+  const www = wwwShop + "/uk/sorted";
+  const badMap = "http://www." + storeHost + "/items.xml";
+  routes["/uk"].body +=
+    '<a href="/uk/old">Old</a><a href="/uk/sorted?sort=price">Sorted</a>';
+  routes["/uk/old"] = { status: 301, headers: { location: http } };
+  routes["/uk/sorted?sort=price"] = { status: 308, headers: { location: www } };
+  routes["/sitemap.xml"] =
+    `<sitemapindex><sitemap><loc>${badMap}</loc></sitemap></sitemapindex>`;
+  routes["/items.xml"] = sitemap(shop + "/uk");
+  const { run, requests, origin } = await fixture(t, routes);
+  const { code, report } = await run(
+    "/uk",
+    "--also-host",
+    `${storeHost},www.${storeHost}`
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(
+    report.linksToRedirects.map(({ final }) => final).sort(),
+    [http, www].sort()
+  );
+  assert.equal(report.summary.sitemapUrls, null);
+  assert.equal(report.meta.complete, false);
+  assert.deepEqual(
+    report.noncanonicalStoreUrls.map(({ url }) => url).sort(),
+    [badMap, http, www].sort()
+  );
+  assert.ok(
+    requests.every(
+      (url) => new URL(url).origin === origin && !url.endsWith("/items.xml")
+    )
+  );
+});
+
+test("an ordinary site's HTTP and www aliases still map to its local origin", async (t) => {
+  const { requests, origin, run } = await fixture(t, {
+    "/": "",
+    "/uk": '<a href="http://shop.test/uk/bong">Bong</a>',
+    "/uk/bong": { canonical: "https://www.shop.test/uk/bong" },
+    "/sitemap.xml": sitemap(
+      "http://www.shop.test/uk",
+      "https://shop.test/uk/bong"
+    )
+  });
+  const { code, report } = await run(
+    "/uk",
+    "--also-host",
+    "shop.test,www.shop.test",
+    "--targets",
+    "/uk/bong"
+  );
+  assert.equal(code, 0);
+  assert.equal(report.targets[0].inlinks, 1);
+  assert.ok(requests.every((url) => new URL(url).origin === origin));
+});
+
 test("a foreign canonical warns on any page and fails the target check", async (t) => {
   const { run, origin } = await fixture(t, {
     "/": "",

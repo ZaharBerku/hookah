@@ -493,7 +493,8 @@ const categorySetup = (options = {}) =>
     extra: {
       ...options.extra,
       "@/componets/pages/ProductsPage": {
-        ProductsPage: () => React.createElement("div", { "data-catalog": "" })
+        ProductsPage: ({ intro }) =>
+          React.createElement("div", { "data-catalog": "" }, intro)
       },
       "@/componets/organisms/SectionFAQ": {
         SectionFAQ: () => React.createElement("section", { "data-faq": "" })
@@ -583,12 +584,22 @@ test("an article list failure leaves the category pages unchanged from an empty 
 });
 
 test("the tobacco category does not request or render articles", async () => {
-  const state = categorySetup({
-    strapi: { ...defaultStrapi, uk: [card("tobacco", { category: "tobacco" })] }
-  });
-  const html = await renderCategory(state, "tobacco");
-  assert.doesNotMatch(html, /href="\/uk\/blog\/|Корисні статті/);
-  assert.deepEqual(state.calls, []);
+  for (const locale of locales) {
+    const state = categorySetup({
+      minPrice: 137,
+      strapi: {
+        ...defaultStrapi,
+        [locale]: [card("tobacco", { category: "tobacco" })]
+      }
+    });
+    const html = await renderCategory(state, "tobacco", locale);
+    assert.deepEqual(state.calls, []);
+    assert.doesNotMatch(
+      html,
+      /href="\/(?:uk|ru)\/blog\/|Корисні статті|Полезные статьи/
+    );
+    assert.match(html, /137 грн/);
+  }
 });
 
 const passThrough = ({ children }) =>

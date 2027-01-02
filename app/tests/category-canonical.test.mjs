@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const BASE = "https://hookahstore.com.ua";
@@ -36,15 +37,10 @@ const loadCategory = (category, { priceFails = false } = {}) =>
       }
     },
     "@/lib/server": {
-      cachedQuery: async () => {
+      ...priceServer(() => {
         if (priceFails) throw new Error("strapi down");
-        return {
-          data: {
-            cheapest: { data: [{ attributes: { price: 900, discount: 0 } }] },
-            discounted: { data: [] }
-          }
-        };
-      },
+        return priceData(900);
+      }),
       getCachedQuery: async () => ({ data: {} })
     }
   })(resolve(src, `app/[locale]/${category}/page.tsx`));
@@ -79,8 +75,14 @@ for (const category of [
         ru: `${BASE}/ru/${category}`,
         "x-default": `${BASE}/uk/${category}`
       });
-      assert.equal(metadata.title, "titleWithPrice:900");
-      assert.equal(metadata.description, "descriptionWithPrice:900");
+      assert.equal(
+        metadata.title,
+        category === "pod" ? "title" : "titleWithPrice:900"
+      );
+      assert.equal(
+        metadata.description,
+        category === "pod" ? "description" : "descriptionWithPrice:900"
+      );
       assert.equal(metadata.openGraph.title, metadata.title);
 
       const paged = await generateMetadata({

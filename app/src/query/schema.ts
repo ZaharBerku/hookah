@@ -380,35 +380,45 @@ export const GET_PRODUCTS_ORDER_QUERY = gql`
   }
 `;
 
+export const CATEGORY_PRICE_PAGE_SIZE = 250;
+
+const DISCOUNTED_PRICES = `
+  discounted: products_connection(
+    locale: "uk"
+    filters: $discountedFilters
+    sort: "compositeId:asc"
+    pagination: { page: $page, pageSize: ${CATEGORY_PRICE_PAGE_SIZE} }
+  ) {
+    data {
+      attributes {
+        price
+        discount
+      }
+    }
+    meta {
+      pagination {
+        page
+        total
+      }
+    }
+  }
+`;
+
 export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
   query GetCategoryMinPrice(
-    $filters: ProductFiltersInput
-    $discountedFilters: ProductFiltersInput
-    $undiscountedFilters: ProductFiltersInput
+    $discountedFilters: ProductFiltersInput!
+    $undiscountedFilters: ProductFiltersInput!
+    $page: Int!
   ) {
     cheapest: products_connection(
       locale: "uk"
-      filters: $filters
+      filters: $undiscountedFilters
       sort: "price:asc"
       pagination: { limit: 1 }
     ) {
       data {
         attributes {
           price
-          discount
-        }
-      }
-    }
-    discounted: products_connection(
-      locale: "uk"
-      filters: $discountedFilters
-      sort: "price:asc"
-      pagination: { limit: 100 }
-    ) {
-      data {
-        attributes {
-          price
-          discount
         }
       }
     }
@@ -421,23 +431,19 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
       data {
         attributes {
           price
-          discount
         }
       }
     }
-    priciestDiscounted: products_connection(
-      locale: "uk"
-      filters: $discountedFilters
-      sort: "price:desc"
-      pagination: { limit: 100 }
-    ) {
-      data {
-        attributes {
-          price
-          discount
-        }
-      }
-    }
+    ${DISCOUNTED_PRICES}
+  }
+`;
+
+export const GET_CATEGORY_DISCOUNTED_PRICES_QUERY = gql`
+  query GetCategoryDiscountedPrices(
+    $discountedFilters: ProductFiltersInput!
+    $page: Int!
+  ) {
+    ${DISCOUNTED_PRICES}
   }
 `;
 

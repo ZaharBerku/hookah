@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 import { isNotFound, runInRender } from "./support/next-store.mjs";
 
@@ -516,6 +517,9 @@ const inStaticRender = async (render) => {
 
 const failingServer = {
   "@/lib/server": {
+    ...priceServer(() => {
+      throw new Error("Strapi is down");
+    }),
     cachedQuery: async () => {
       throw new Error("Strapi is down");
     }
@@ -601,6 +605,11 @@ test("a listing's product and price reads mark the page for publications of its 
   const calls = [];
   const load = createLoader({
     "@/lib/server": {
+      cachedCatalog: async (_key, load, options) => {
+        calls.push(options);
+        return load();
+      },
+      fetchCatalogData: async () => priceData(),
       cachedQuery: async (options) => {
         calls.push(options);
         return {
@@ -610,9 +619,7 @@ test("a listing's product and price reads mark the page for publications of its 
               meta: {
                 pagination: { page: 1, pageSize: 24, pageCount: 0, total: 0 }
               }
-            },
-            cheapest: { data: [] },
-            discounted: { data: [] }
+            }
           }
         };
       }

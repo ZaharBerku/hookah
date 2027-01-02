@@ -8,6 +8,7 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import { listingCityMenu } from "@/lib/landingCityLinks";
 import {
   isLaterListPage,
@@ -15,6 +16,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -55,7 +57,8 @@ export default async function PodType(props: {
   });
 
   const page = `/pod/${params.type}`;
-  const [{ data, loading }, initialList, filter] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+  const [{ data, loading }, initialList, filter, intro] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -76,7 +79,12 @@ export default async function PodType(props: {
       page,
       type: params.type,
       searchParams
-    })
+    }),
+    laterPage
+      ? undefined
+      : listingIntro(entry.intro, () =>
+          getCategoryPriceRange(Category.POD, undefined, params.type)
+        )
   ]);
   const brands = data.brands.data;
   const cityMenu = await listingCityMenu(locale, {
@@ -87,7 +95,6 @@ export default async function PodType(props: {
     ...(typeTextSections(entry) ?? []),
     ...(cityMenu?.sections ?? [])
   ];
-  const laterPage = isLaterListPage(searchParams);
 
   const breadcrumbs = await getBreadcrumbProps(
     locale,
@@ -111,6 +118,7 @@ export default async function PodType(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={brands.length ? brands : null}
         category={Category.POD}
         type={params.type}

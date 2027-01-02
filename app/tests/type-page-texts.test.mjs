@@ -6,6 +6,21 @@ import { LOCALES, messages } from "./support/page-texts.mjs";
 import { words } from "./support/text-similarity.mjs";
 
 const EXCEPTIONS = {
+  "Accessory.Types.rozpaliuvachi-dlia-vuhillia": {
+    reason: "the group includes gas, electric heaters and pumps",
+    titles: {
+      uk: {
+        title: "Розпалювач для вугілля кальяну: плитки й пальники",
+        titleWithPrice:
+          "Розпалювач для вугілля кальяну, плитки й газ — від {price} грн"
+      },
+      ru: {
+        title: "Раскуриватель для кальяна: плитка (печка) для углей",
+        titleWithPrice:
+          "Раскуриватель для кальяна, плитка для углей и газ — от {price} грн"
+      }
+    }
+  },
   "Bong.Types.bonhy": {
     reason:
       "the pinned H1 has a buying word and the guide opens with the intro",
@@ -18,7 +33,7 @@ const carrier = { uk: "Новою поштою", ru: "Новой почтой" }
 const buyingWords = (text) => text.match(/купи|купу|покупа/giu)?.length ?? 0;
 const nonEmpty = (text) => typeof text === "string" && text.trim().length > 0;
 
-function checkMetadata(meta, locale, keptTitle = false) {
+function checkMetadata(meta, locale, keptTitle, pinnedTitles) {
   const keys = [
     "title",
     "description",
@@ -51,14 +66,16 @@ function checkMetadata(meta, locale, keptTitle = false) {
     } else {
       assert.ok(length <= 65, `Metadata.${key} length ${length} exceeds 65`);
     }
-    if (description || !keptTitle)
+    if (!description && pinnedTitles) {
+      assert.equal(meta[key], pinnedTitles[key], `Metadata.${key}`);
+    } else if (description || !keptTitle)
       assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
   }
 }
 
 function checkPage(entry, locale, exception, keptTitle) {
   const { title, Metadata, intro, sections, faq, faqTitle } = entry;
-  checkMetadata(Metadata, locale, keptTitle);
+  checkMetadata(Metadata, locale, keptTitle, exception?.titles?.[locale]);
   assert.ok(nonEmpty(title), "missing H1");
   assert.equal(
     buyingWords(title),
@@ -127,13 +144,13 @@ for (const key of new Set(
   const exception = EXCEPTIONS[key];
   for (const locale of LOCALES) {
     const keptTitle = locale === "ru" && KEPT_RU_TYPE_TITLES.has(key);
-    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}${keptTitle ? " (title kept from production)" : ""}`, () => {
+    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}${keptTitle ? " (pinned title)" : ""}`, () => {
       checkPage(pages[locale][key], locale, exception, keptTitle);
     });
   }
   const kept = KEPT_RU_TYPE_TITLES.get(key);
   if (kept)
-    test(`ru ${key} keeps its production title and H1`, () => {
+    test(`ru ${key} keeps its pinned title and H1`, () => {
       const entry = pages.ru[key];
       assert.equal(entry.Metadata.title, kept.title, "Metadata.title");
       assert.equal(

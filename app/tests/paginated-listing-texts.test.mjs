@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -139,6 +140,7 @@ const loadRoute = (file, catalog = messages, query = answer) =>
       }
     },
     "@/lib/server": {
+      ...priceServer(async (request) => (await query(request)).data),
       cachedQuery: async (request) => query(request),
       getCachedQuery: async (request) => query(request)
     }
@@ -674,18 +676,13 @@ for (const [namespace, type] of [
     delete entry.intro;
     if (type) delete entry.faqTitle;
     const query = (request) => {
-      const filters = request.variables?.filters;
+      const filters = request.variables?.undiscountedFilters;
       if (
         filters?.category?.name?.eq === category &&
         filters.type?.slugType?.eq === type &&
-        filters.price?.gt === 0
+        filters.price?.gte === 1
       )
-        return {
-          data: {
-            cheapest: connection(1, [{ attributes: { price: 105 } }]),
-            priciest: connection(1, [{ attributes: { price: 920 } }])
-          }
-        };
+        return { data: priceData(105, 920) };
       return answer(request);
     };
     const page = loadRoute(
@@ -783,8 +780,7 @@ test("all populated brand pages have distinct localized H1s and descriptions", a
         brands: { data: brands },
         products: connection(TOTAL, [sharedProduct]),
         counted: connection(variables.limit === 1 ? TOTAL : 0),
-        cheapest: connection(0),
-        discounted: connection(0)
+        ...priceData()
       }
     };
   };

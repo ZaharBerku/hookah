@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -52,15 +53,12 @@ const strapi =
     ).name.value;
     const answers = {
       GetProductsQuery: () => ({ products: connection(total) }),
-      GetCategoryMinPrice: () => {
-        const price = prices[variables.filters.type?.slugType?.eq];
-        return {
-          cheapest: {
-            data: price ? [{ attributes: { price, discount: 0 } }] : []
-          },
-          discounted: { data: [] }
-        };
-      },
+      GetCategoryMinPrice: () =>
+        priceData(
+          ...(prices[
+            variables.undiscountedFilters.type?.slugType?.eq ?? "hub"
+          ] ?? [])
+        ),
       GetBrandsBySlugType: () => ({ brands: { data: brands } }),
       GetBrandBySlug: () => ({
         brands: {
@@ -109,6 +107,7 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
       }
     },
     "@/lib/server": {
+      ...priceServer(async (request) => (await cachedQuery(request)).data),
       cachedQuery,
       getCachedQuery: ({ params, query, variables }) =>
         cachedQuery({
@@ -181,27 +180,57 @@ for (const locale of LOCALES) {
     assert.deepEqual(filtered.alternates, alternates(locale, "pod"));
   });
 
-  test(`hub title takes the price from the cheapest pod, not the cartridge, in ${locale}`, async (t) => {
+  test(`pod catalog and types have separate titles and scoped introductions in ${locale}`, async (t) => {
     withBase(t);
-    const calls = [];
-    const route = loadRoute(
-      HUB,
-      strapi({ prices: { "pod-systemy": 450, kartrydzhi: 120 } }),
-      calls
-    );
-    const metadata = await route.generateMetadata(request(locale));
-    const priceCall = calls.find(
-      ({ query }) => query.definitions[0].name?.value === "GetCategoryMinPrice"
-    );
-    assert.equal(priceCall.variables.filters.type.slugType.eq, "pod-systemy");
-    assert.equal(
-      metadata.title,
-      createTranslator({
-        locale,
-        namespace: "Pod.Metadata",
-        messages: messages[locale]
-      })("titleWithPrice", { price: "450" })
-    );
+    const prices = {
+      hub: [125, 850],
+      "pod-systemy": [365, 850],
+      kartrydzhi: [125, 125]
+    };
+    for (const [key, [min, max]] of Object.entries(prices)) {
+      const hub = key === "hub";
+      const params = hub ? {} : { type: key };
+      const path = hub ? HUB : TYPE;
+      const calls = [];
+      const route = loadRoute(path, strapi({ prices, total: 3 }), calls);
+      const metadata = await route.generateMetadata(request(locale, params));
+      const entry = hub ? Pod : Pod.Types[key];
+      assert.equal(metadata.title, entry.Metadata.title);
+      assert.doesNotMatch(metadata.title, /грн/);
+      const tree = await route.default(request(locale, params));
+      const { intro } = find(tree, ProductsPage).props;
+      assert.ok(intro, key);
+      assert.ok(intro.includes(String(min)), intro);
+      if (hub) {
+        assert.ok(intro.includes(String(max)), intro);
+        assert.equal(
+          metadata.title,
+          locale === "uk"
+            ? "Под-системи та картриджі — каталог | Hookah Store"
+            : "Под-системы и картриджи — каталог | Hookah Store"
+        );
+        for (const type of ["pod-systemy", "kartrydzhi"]) {
+          assert.ok(intro.includes(`(/${locale}/pod/${type})`), intro);
+        }
+      }
+      const priceCalls = calls.filter(
+        ({ query }) =>
+          query.definitions[0].name?.value === "GetCategoryMinPrice"
+      );
+      assert.equal(priceCalls.length, 1);
+      const { undiscountedFilters, discountedFilters } =
+        priceCalls[0].variables;
+      for (const filters of [undiscountedFilters, discountedFilters]) {
+        assert.equal(filters.category.name.eq, "pod");
+        assert.equal(filters.type?.slugType.eq, params.type);
+        assert.deepEqual(filters.numberOf, { gt: 0 });
+        assert.deepEqual(filters.price, { gte: 1 });
+      }
+      const empty = await loadRoute(path).default(request(locale, params));
+      const fallback = find(empty, ProductsPage).props.intro;
+      assert.ok(fallback && intro.includes(fallback), key);
+      assert.doesNotMatch(fallback, /грн|\{min\}|\{max\}/);
+    }
   });
 
   test(`hub renders its sections, FAQ and type tiles in ${locale}`, async () => {

@@ -8,6 +8,7 @@ import {
   createIncrementalCache,
   withCatalogState
 } from "./support/catalog-state.mjs";
+import { priceQuery } from "./support/category-prices.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 import { runInRender } from "./support/next-store.mjs";
 
@@ -34,18 +35,29 @@ const listOf = (rows) => ({
   }
 });
 
-const setUp = (rows = [], fill = []) => {
+const setUp = (rows = [], fill = [], prices = [], onPage) => {
+  const catalog = createCatalogState();
   const incrementalCache = createIncrementalCache();
-  globalThis.fetch = withCatalogState(createCatalogState(), async () =>
-    Response.json({
+  const priceReads = [];
+  globalThis.fetch = withCatalogState(catalog, async (_url, init) => {
+    const { query, variables } = JSON.parse(init.body);
+    if (variables?.discountedFilters) {
+      onPage?.(catalog, variables.page);
+      priceReads.push({
+        page: variables.page,
+        revision: new Headers(init.headers).get("x-catalog-revision")
+      });
+      return Response.json({ data: priceQuery(prices, query, variables) });
+    }
+    return Response.json({
       data: {
         products: listOf(rows),
         counted: listOf(rows),
         picked: listOf(rows),
         fill: listOf(fill)
       }
-    })
-  );
+    });
+  });
   const load = createLoader({
     "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
   });
@@ -73,7 +85,8 @@ const setUp = (rows = [], fill = []) => {
     ...load(join(src, "utils/catalog/catalogLandings.ts")),
     ...load(join(src, "utils/catalog/landingSelections.ts")),
     ...load(join(src, "utils/catalog/filters.ts")),
-    tagsOf
+    tagsOf,
+    priceReads
   };
 };
 
@@ -285,6 +298,55 @@ test("a category price is read for the listing it describes", async () => {
     ),
     named("accessory:t:bowls")
   );
+});
+
+const saleRows = () =>
+  Array.from({ length: 251 }, (_, index) => ({
+    category: { name: "coal" },
+    compositeId: String(index + 1000),
+    price: 200,
+    discount: index === 250 ? 90 : 10,
+    numberOf: 1
+  }));
+
+test("a new publication between price pages invalidates the range even if the count is unchanged", async () => {
+  const rows = saleRows();
+  const { getCategoryPriceRange, priceReads, tagsOf } = setUp(
+    [],
+    [],
+    rows,
+    (catalog, page) => {
+      if (page === 2) {
+        rows[0].price = 400;
+        rows[250].price = 100;
+        catalog.publish();
+      }
+    }
+  );
+  await tagsOf(async () => {
+    assert.equal(await getCategoryPriceRange("coal"), null);
+  });
+  assert.deepEqual(
+    priceReads.map(({ page }) => page),
+    [1, 2]
+  );
+});
+
+test("all price pages share a catalog revision and a single cached range", async () => {
+  const rows = saleRows();
+  const { getCategoryPriceRange, priceReads, tagsOf } = setUp([], [], rows);
+  const read = async () => {
+    const range = await getCategoryPriceRange("coal");
+    assert.deepEqual(range, { min: 20, max: 180 });
+  };
+  assert.deepEqual(await tagsOf(read), named("coal"));
+  assert.deepEqual(await tagsOf(read), named("coal"));
+  const revision = priceReads[0].revision;
+  assert.ok(revision);
+  assert.deepEqual(priceReads, [
+    { page: 1, revision },
+    { page: 2, revision }
+  ]);
 });
 
 test("a city selection is refreshed with the products it shows and with stock moves inside its own section", async () => {

@@ -1,4 +1,4 @@
-// Russian type pages with search impressions keep their production title and H1 while the new text is measured.
+// Pin the approved titles and headings for Russian type pages with search impressions.
 export const KEPT_RU_TYPE_TITLES = new Map([
   [
     "Accessory.Types.shlangi",
@@ -35,9 +35,9 @@ export const KEPT_RU_TYPE_TITLES = new Map([
   [
     "Accessory.Types.chasha",
     {
-      title: "Чаши для кальяна — купить в Киеве и Украине",
+      title: "Чаша для кальяна — купить чаши в Киеве и Украине",
       titleWithPrice:
-        "Чаши для кальяна — купить в Киеве и Украине, от {price} грн",
+        "Чаша для кальяна — купить чаши в Киеве и Украине, от {price} грн",
       h1: "Чаши для кальяна"
     }
   ]

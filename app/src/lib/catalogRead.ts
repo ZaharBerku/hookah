@@ -920,11 +920,7 @@ export type CatalogReadResult<T> = CurrentState & {
   current: boolean;
 };
 
-// An in-render state can predate the last read used to decide a permanent redirect.
-export const confirmCatalogPublication = async (
-  expected: CatalogState,
-  signal?: AbortSignal
-) => {
+const confirmedCatalogState = async (signal?: AbortSignal) => {
   const { state, confirmed } = await currentCatalogState(
     cacheOf(renderStore()),
     {
@@ -935,7 +931,21 @@ export const confirmCatalogPublication = async (
     }
   );
   signal?.throwIfAborted();
-  return confirmed && samePublication(expected, state);
+  return confirmed ? state : undefined;
+};
+
+// An in-render state can predate the last read used to decide a permanent redirect.
+export const confirmCatalogPublication = async (
+  expected: CatalogState,
+  signal?: AbortSignal
+) => {
+  const state = await confirmedCatalogState(signal);
+  return !!state && samePublication(expected, state);
+};
+
+export const confirmCatalogFill = async (signal: AbortSignal) => {
+  const state = await confirmedCatalogState(signal);
+  return !!state && currentFillRevision() === snapshotOf(state).join(":");
 };
 
 /** Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. */

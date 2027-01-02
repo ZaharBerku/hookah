@@ -137,8 +137,6 @@ for (const locale of LOCALES) {
       "title",
       "Metadata.title",
       "Metadata.description",
-      "Metadata.titleWithPrice",
-      "Metadata.descriptionWithPrice",
       "Main.title",
       "Product.Metadata.title",
       "Product.Metadata.description",
@@ -173,8 +171,54 @@ for (const locale of LOCALES) {
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
       }
     }
-    for (const key of ["titleWithPrice", "descriptionWithPrice"])
-      assert.match(pod.Metadata[key], /\{price\}/, `Pod.Metadata.${key}`);
+    const uk = locale === "uk";
+    const hub = uk ? "Под-системи та картриджі" : "Под-системы и картриджи";
+    const devices = pod.Types["pod-systemy"];
+    assert.equal(pod.title, hub);
+    assert.deepEqual(Object.keys(pod.Metadata).sort(), [
+      "description",
+      "title"
+    ]);
+    assert.equal(pod.Metadata.title, `${hub} — каталог | Hookah Store`);
+    assert.equal(
+      devices.title,
+      uk ? "Под-системи (подіки)" : "Под-системы (подики)"
+    );
+    assert.equal(
+      devices.Metadata.title,
+      uk
+        ? "Купити под-систему (подік) — Elf Bar, Vaporesso, Lost Vape"
+        : "Купить под-систему (подик) — Elf Bar, Vaporesso, Lost Vape"
+    );
+    assert.match(pod.Main.intro.join(" "), /\{min\} до \{max\}/);
+    for (const type of POD_TYPES) {
+      assert.match(pod.Types[type].intro.join(" "), /\{min\}/);
+    }
+    const intro = pod.Main.intro[0];
+    assert.deepEqual(intro.match(/\[[^\]]+\]\([^)]+\)/g), [
+      `[${uk ? "купити под-систему" : "купить под-систему"}](/${locale}/pod/pod-systemy)`,
+      `[${uk ? "картриджі для под-систем" : "картриджи для под-систем"}](/${locale}/pod/kartrydzhi)`
+    ]);
+    const {
+      title,
+      Metadata,
+      sections,
+      faq,
+      intro: lead
+    } = pod.Types.kartrydzhi;
+    const category = uk
+      ? "Картриджі для под-систем"
+      : "Картриджи для под-систем";
+    const keyword = uk ? category : "Картридж для пода";
+    assert.equal(title, category);
+    for (const text of [Metadata.title, Metadata.description, lead[0]]) {
+      assert.ok(text.startsWith(keyword), text);
+      assert.match(text, /под-систем/iu);
+    }
+    assert.doesNotMatch(
+      JSON.stringify([title, Metadata, sections, faq, lead]),
+      /vaporesso|вапорессо/iu
+    );
     for (const key of ["title", "description"])
       assert.match(pod.Product.Metadata[key], /\{name\}/, key);
     for (const type of POD_TYPES) {

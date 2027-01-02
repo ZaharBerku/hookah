@@ -296,15 +296,30 @@ for (const locale of LOCALES) {
           assert.ok(isAllowedFaqLink(m, locale, href, own), `${key}: ${href}`);
   });
 
-  test(`${locale} type FAQs link every landing that lists products`, () => {
+  test(`${locale} type FAQs and the bong guide link every landing that lists products`, () => {
     // No ceramic bong is on sale yet, so its landing stays unlinked and noindex.
     const unlinked = new Set(["bonhy/keramichni"]);
     for (const type of LANDING_TYPES) {
-      const linked = bong.Types[type].faq.flatMap(({ subtitle }) =>
-        links(subtitle).filter((href) =>
-          href.startsWith(`/${locale}/bong/${type}/`)
-        )
-      );
+      const { faq, sections } = bong.Types[type];
+      const faqLinks = faq.flatMap(({ subtitle }) => links(subtitle));
+      const prefix = `/${locale}/bong/${type}/`;
+      const linked = faqLinks.filter((href) => href.startsWith(prefix));
+      if (type === "bonhy") {
+        assert.ok(
+          faqLinks.length >= 2 && faqLinks.length <= 5,
+          "FAQ link count"
+        );
+        assert.deepEqual(linked, [`${prefix}vodnyky`]);
+        const guideLinks = sections.flatMap(({ paragraphs }) =>
+          paragraphs.flatMap(links)
+        );
+        for (const href of guideLinks) {
+          if (!href.startsWith(prefix)) continue;
+          const slug = href.slice(prefix.length);
+          if (slug !== "kyiv" && !slug.includes("/")) linked.push(href);
+        }
+        assert.equal(linked.length, 8);
+      }
       assert.deepEqual(
         [...new Set(linked)].sort(),
         landingSlugs(type)

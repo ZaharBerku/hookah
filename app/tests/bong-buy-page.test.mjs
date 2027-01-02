@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -286,6 +287,10 @@ const loadTypePage = (requests) =>
     },
     "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
     "@/lib/server": {
+      ...priceServer(({ variables }) => {
+        requests.push(variables);
+        return priceData();
+      }),
       cachedQuery: async ({ variables = {} }) => {
         requests.push(variables);
         const name = listName(variables);
@@ -307,11 +312,7 @@ const loadTypePage = (requests) =>
             },
             filters: { data: [] },
             brands: { data: [] },
-            types: { data: [] },
-            cheapest: { data: [] },
-            discounted: { data: [] },
-            priciest: { data: [] },
-            priciestDiscounted: { data: [] }
+            types: { data: [] }
           }
         };
       },

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -736,17 +737,8 @@ for (const locale of LOCALES) {
       "@/componets/pages/ProductsPage": { ProductsPage },
       "next-intl/server": translations,
       "@/lib/server": {
-        cachedQuery: async (request) =>
-          operationOf(request) === "GetCategoryMinPrice"
-            ? {
-                data: {
-                  cheapest: { data: [{ attributes: { price: 450 } }] },
-                  discounted: { data: [] },
-                  priciest: { data: [{ attributes: { price: 13000 } }] },
-                  priciestDiscounted: { data: [] }
-                }
-              }
-            : strapi({ total: 5 })(request),
+        ...priceServer(() => priceData(450, 13000)),
+        cachedQuery: async (request) => strapi({ total: 5 })(request),
         getCachedQuery: async () => ({
           data: { brands: { data: [] } },
           loading: false

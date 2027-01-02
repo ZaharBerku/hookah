@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { priceData } from "./category-prices.mjs";
 import { appRequire, createLoader, src } from "./load-tsx.mjs";
 
 export const React = appRequire("react");
@@ -112,6 +113,7 @@ export const defaultStrapi = {
 
 export const setup = ({
   strapi = defaultStrapi,
+  minPrice,
   fail = false,
   extra = {}
 } = {}) => {
@@ -129,7 +131,9 @@ export const setup = ({
         return result;
       },
       fetchCatalogData: async (query, { locale, filters, page, pageSize }) => {
-        const sitemap = query.definitions[0].name.value === "GetArticleSitemap";
+        const operation = query.definitions[0].name.value;
+        if (operation === "GetCategoryMinPrice") return priceData(minPrice);
+        const sitemap = operation === "GetArticleSitemap";
         calls.push([sitemap ? "sitemap" : "list", locale]);
         if (fail) throw new Error("Strapi is down");
         if (sitemap) {

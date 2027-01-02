@@ -19,14 +19,39 @@ export const SEE_ALSO_LINKS = [
   "pipes",
   "pod",
   "podSystems",
-  "cartridges"
+  "cartridges",
+  "stormBrushes",
+  "yahyaBrushes",
+  "yahyaMouthpieces",
+  "hornetMouthpieces",
+  "amsterdamBongs",
+  "boostBongs",
+  "graceGlassAdapters",
+  "amsterdamStems",
+  "champHighGrinders",
+  "mistiqGrinders",
+  "stormCleaners",
+  "boostPrecooler",
+  "graceGlassPercolators",
+  "mistiqPercolators",
+  "mistiqGravityBong",
+  "amsterdamBowls",
+  "amsterdamPipes",
+  "mistiqPocketGrinders",
+  "elfBarPods",
+  "vaporessoPods"
 ] as const;
 
 export type SeeAlsoLink = (typeof SEE_ALSO_LINKS)[number];
 
 const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "budova-kalianu": ["hookah", "bowls", "flasks"],
-  "yak-pochystyty-kalian": ["hookah", "brushes"],
+  "yak-pochystyty-kalian": [
+    "hookah",
+    "brushes",
+    "stormBrushes",
+    "yahyaBrushes"
+  ],
   "yaku-chashu-vybraty": ["hookah", "bowls"],
   "yak-vybraty-kalian": ["hookah", "bowls", "hoses"],
   "yak-zibraty-kalian": ["hookah", "flasks", "hoses"],
@@ -34,22 +59,74 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yak-kuryty-kalian": ["hookah", "coal", "personalMouthpieces"],
   "chomu-kalian-ne-tiahne": ["hookah", "hoses", "brushes"],
   "kalian-bez-nikotynu": ["tobacco", "hookah", "coal"],
-  "personalnyi-mundshtuk": ["hookah", "personalMouthpieces"],
+  "personalnyi-mundshtuk": [
+    "hookah",
+    "personalMouthpieces",
+    "yahyaMouthpieces",
+    "hornetMouthpieces"
+  ],
   "shcho-take-kalaud": ["hookah", "kalouds"],
   "yake-vuhillia-vybraty": ["hookah", "coal"],
   "yak-rozpalyty-vuhillia": ["hookah", "coal", "lighters"],
   "yak-vybraty-kolbu": ["hookah", "flasks"],
-  "yak-vybraty-bonh": ["bongs", "bongJoints", "bong"],
-  "rozmir-shlifa-bonha": ["bongJoints", "bongs", "bong"],
-  "yak-vybraty-hrynder": ["grinders", "bong"],
-  "yak-chystyty-bonh": ["bongs", "bongJoints", "bong"],
-  "perkolyator-u-bonhu": ["bongs", "bongJoints", "bong"],
-  "shcho-take-vodnyk": ["bongs", "bongJoints", "bong"],
-  "yak-vybraty-trubku": ["pipes", "grinders", "bong"],
+  "yak-vybraty-bonh": [
+    "bongs",
+    "amsterdamBongs",
+    "boostBongs",
+    "bongJoints",
+    "bong"
+  ],
+  "rozmir-shlifa-bonha": [
+    "bongJoints",
+    "graceGlassAdapters",
+    "amsterdamStems",
+    "bongs",
+    "bong"
+  ],
+  "yak-vybraty-hrynder": [
+    "grinders",
+    "champHighGrinders",
+    "mistiqGrinders",
+    "bong"
+  ],
+  "yak-chystyty-bonh": [
+    "bongs",
+    "stormCleaners",
+    "boostPrecooler",
+    "bongJoints",
+    "bong"
+  ],
+  "perkolyator-u-bonhu": [
+    "bongs",
+    "graceGlassPercolators",
+    "mistiqPercolators",
+    "bongJoints",
+    "bong"
+  ],
+  "shcho-take-vodnyk": [
+    "bongs",
+    "mistiqGravityBong",
+    "bongJoints",
+    "amsterdamBowls",
+    "bong"
+  ],
+  "yak-vybraty-trubku": [
+    "pipes",
+    "amsterdamPipes",
+    "grinders",
+    "mistiqPocketGrinders",
+    "bong"
+  ],
   "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],
   "vaporesso-eco-nano-2-chy-pro": ["podSystems", "pod"],
   "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"],
-  "yak-zapravyty-podik": ["cartridges", "podSystems", "pod"],
+  "yak-zapravyty-podik": [
+    "cartridges",
+    "podSystems",
+    "elfBarPods",
+    "vaporessoPods",
+    "pod"
+  ],
   "elektronnyi-kalian": ["hookah", "bowls", "podSystems"],
   "yak-zrobyty-kalian": ["hookah", "flasks", "hoses"],
   "shcho-take-dyfuzor": ["hookah", "accessory", "flasks"],

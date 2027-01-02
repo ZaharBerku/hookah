@@ -10640,6 +10640,10 @@
       }
     }
   },
+  "ListingShortcuts": {
+    "title": "Быстрые переходы в каталоге",
+    "all": "Все {type} {name}"
+  },
   "Pagination": {
     "label": "Страницы каталога",
     "pageSuffix": "— стр. {page}",
@@ -10877,6 +10881,9 @@
   },
   "CompatibleParts": {
     "heading": "Совместимые детали"
+  },
+  "RelatedProducts": {
+    "heading": "Похожие товары"
   },
   "CompanionProducts": {
     "cartPageHeading": "Не забудьте к кальяну",
@@ -11275,7 +11282,27 @@
         "pipes": "Стеклянные, металлические и деревянные [трубки для курения](/bong/trubky) собрали в отдельном разделе.",
         "pod": "Устройства и сменные картриджи собраны в разделе [под-системы и картриджи](/pod).",
         "podSystems": "Сравнить устройства по ёмкости аккумулятора, мощности и объёму картриджа можно в разделе [под-системы](/pod/pod-systemy).",
-        "cartridges": "Сменные [картриджи для под-систем](/pod/kartrydzhi) продаются отдельно от устройств."
+        "cartridges": "Сменные [картриджи для под-систем](/pod/kartrydzhi) продаются отдельно от устройств.",
+        "stormBrushes": "Ёршик на 80 см, губка для колбы и щётки для калауда есть среди [щёток и ёршиков Storm](/accessory/shchitky-ta-ochyshchuvachi/storm).",
+        "yahyaBrushes": "В комплекте [щёток YAHYA](/accessory/shchitky-ta-ochyshchuvachi/yahya) две штуки: на 60 см для шахты и на 30 см для колбы.",
+        "yahyaMouthpieces": "[Персональные мундштуки YAHYA](/accessory/personalni-mundshtuki/yahya) бывают силиконовыми, стальными и комбинированными, из силикона с акрилом.",
+        "hornetMouthpieces": "Чтобы не перепутать свой мундштук с чужим, носите его на шее: лента есть в комплекте [персональных мундштуков Hornet](/accessory/personalni-mundshtuki/hornet).",
+        "amsterdamBongs": "Сравнить стекло, акрил и силикон можно на примере [бонгов Amsterdam](/bong/bonhy/amsterdam): у бренда есть все три материала.",
+        "boostBongs": "Высокие стеклянные модели на 41–55 см, в основном с шипами для льда, ищите среди [бонгов BOOST](/bong/bonhy/boost).",
+        "graceGlassAdapters": "Переходники «папа – папа» на 14,5/14,5 и 18,8/18,8 мм есть среди [шлифов Grace Glass](/bong/shlify/grace-glass).",
+        "amsterdamStems": "Шахты на 9 и 21 см со шлифом 14,5 мм и прекулер на 18,8 мм ищите среди [шлифов и чаш Amsterdam](/bong/shlify/amsterdam).",
+        "champHighGrinders": "[Гриндеры Champ High](/bong/hryndery/champ-high) делают из металла, пластика, дерева и резины.",
+        "mistiqGrinders": "Металлические [гриндеры MISTIQ](/bong/hryndery/mistiq) разбираются на четыре части, пластиковые на две или три.",
+        "stormCleaners": "Стекло, неокрашенный металл и плотный силикон можно мыть [средствами Storm для чистки бонгов](/accessory/shchitky-ta-ochyshchuvachi/storm).",
+        "boostPrecooler": "Прекулер задерживает часть пепла, поэтому колбу моют реже: под шлиф 18,8 мм есть [прекулер и шахта BOOST](/bong/shlify/boost).",
+        "graceGlassPercolators": "Среди [бонгов Grace Glass](/bong/bonhy/grace-glass) есть модели с древовидным перколятором и с перколятором в форме грибов.",
+        "mistiqPercolators": "Перколятор есть и у компактных [бонгов MISTIQ](/bong/bonhy/mistiq) на 21–25 см.",
+        "mistiqGravityBong": "Стеклянный [водник MISTIQ](/bong/bonhy/mistiq) на 35 см ищите рядом с бонгами этого бренда.",
+        "amsterdamBowls": "На горлышко водника со шлифом 18,8 мм подойдут [чаши Amsterdam](/bong/shlify/amsterdam) того же размера: овальная или с малым отверстием.",
+        "amsterdamPipes": "Из длинных деревянных посмотрите [трубки Amsterdam](/bong/trubky/amsterdam): у бренда есть модель на 21 см.",
+        "mistiqPocketGrinders": "Если носите трубку с собой, пригодятся [карманные гриндеры MISTIQ](/bong/hryndery/mistiq): 30-миллиметровый рассчитан на одну порцию, 37-миллиметровый на одну-две.",
+        "elfBarPods": "В комплекте [под-системы Elf Bar ELFX](/pod/pod-systemy/elf-bar) два картриджа, на 0,6 и 0,8 Ом: если с одним подик не тянется, проверьте его со вторым.",
+        "vaporessoPods": "Картриджи ELFX не подходят к [подам Vaporesso](/pod/pod-systemy/vaporesso): серия Eco Nano работает с ECO NANO Pods на 0,6, 0,8 или 1,2 Ом."
       }
     }
   },

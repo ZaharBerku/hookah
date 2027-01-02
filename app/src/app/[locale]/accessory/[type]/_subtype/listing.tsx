@@ -17,6 +17,7 @@ import {
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -123,6 +124,15 @@ export async function subtypeListingPage(
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {await listingShortcuts({
+        locale,
+        category: Category.ACCESSORY,
+        searchParams,
+        initialList,
+        type,
+        subtype,
+        brands: brands.map(({ attributes }) => attributes)
+      })}
       {!laterPage && Array.isArray(entry.sections) && (
         <SectionText
           sections={entry.sections as TextSection[]}

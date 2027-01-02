@@ -1,21 +1,20 @@
 import { getTranslations } from "next-intl/server";
 
-import { loadCompatibleParts } from "@/lib/compatibleParts";
+import type { loadCompatibleParts } from "@/lib/compatibleParts";
 
 import { CompatiblePartList } from "./CompatiblePartList";
 
 interface CompatiblePartsProps {
   compositeId: string;
   locale: "uk" | "ru";
+  parts: Awaited<ReturnType<typeof loadCompatibleParts>>;
 }
 
 export async function CompatibleParts({
   compositeId,
-  locale
+  locale,
+  parts
 }: CompatiblePartsProps) {
-  const parts = await loadCompatibleParts(compositeId, locale, {
-    onPage: true
-  });
   if (!parts.length) return null;
   const t = await getTranslations({ locale });
   return (

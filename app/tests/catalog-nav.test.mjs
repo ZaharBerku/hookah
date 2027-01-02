@@ -91,6 +91,23 @@ for (const locale of LOCALES) {
     );
   });
 
+  test(`${locale}: menu clicks use visible positions and search retains the full parent list`, () => {
+    const captured = [];
+    const clicks = [];
+    const load = loadFor(locale, captured, clicks);
+    const { findNavItem, searchNav } = load(resolve(src, "lib/catalogNav.ts"));
+    const Menu = molecule(load, "Menu");
+    renderToStaticMarkup(React.createElement(Menu));
+    const parent = "/accessory/kalaudi";
+    const matches = searchNav(menu, nameOf(parent));
+    const type = matches.find(({ item }) => item.link === parent).item;
+    assert.equal(findNavItem([type], `${parent}/yahya`).name, "Yahya");
+    assert.equal(findNavItem([type], `${parent}/mig`).name, "MIG");
+
+    clicks.find(({ href }) => href === `${parent}/hornet`).onClick();
+    assert.equal(captured[0][1].position, 1);
+  });
+
   test(`${locale}: the home tiles link seven sections with plain anchors`, () => {
     const CategoryTiles = molecule(loadFor(locale), "CategoryTiles");
     const html = renderToStaticMarkup(React.createElement(CategoryTiles));

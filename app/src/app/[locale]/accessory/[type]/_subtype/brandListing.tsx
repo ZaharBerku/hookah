@@ -18,6 +18,7 @@ import {
 import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingSnapshot } from "@/lib/listingRobots";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
 import { loadSubtypeBrands } from "@/lib/subtypes";
 import { isUnbranded } from "@/utils/catalog/unbranded";
@@ -37,14 +38,13 @@ async function requireSubtypeBrand(
   brand: string | undefined
 ) {
   const gate = await requireSubtype(locale, type, subtype);
-  const brandRow = (await loadSubtypeBrands(locale, type, subtype)).find(
-    (row) => row?.attributes?.slug === brand
-  );
+  const brands = await loadSubtypeBrands(locale, type, subtype);
+  const brandRow = brands.find((row) => row?.attributes?.slug === brand);
   if (!brand || !brandRow) notFound();
   const name: string = isUnbranded(brand)
     ? (await getTranslations({ locale, namespace: "Unbranded" }))("name")
     : brandRow.attributes.name ?? brand;
-  return { ...gate, brand, brandRow, name };
+  return { ...gate, brand, brandRow, name, brands };
 }
 
 const breadcrumbSegments = (
@@ -65,7 +65,7 @@ export async function subtypeBrandPage(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
-  const { current, brand, name } = await requireSubtypeBrand(
+  const { current, brand, name, brands } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
@@ -131,6 +131,16 @@ export async function subtypeBrandPage(
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {await listingShortcuts({
+        locale,
+        category: Category.ACCESSORY,
+        searchParams,
+        initialList,
+        type,
+        subtype,
+        currentBrand: brand,
+        brands: brands.map(({ attributes }) => attributes)
+      })}
       {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ nameTranslations={namespace} params={params} />
       )}

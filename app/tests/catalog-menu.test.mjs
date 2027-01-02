@@ -9,6 +9,8 @@ import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { NextIntlClientProvider } = appRequire("next-intl");
+const { parse } = appRequire("next/dist/compiled/node-html-parser");
 
 const nav = JSON.parse(
   readFileSync(
@@ -16,13 +18,8 @@ const nav = JSON.parse(
     "utf8"
   )
 ).Nav.menu;
-const allLinks = [];
-const walk = (list) =>
-  list.forEach((item) => {
-    allLinks.push(item.link);
-    if (item.list) walk(item.list);
-  });
-walk(nav);
+const allLinks = (menu) =>
+  menu.flatMap(({ link, list }) => [link, ...allLinks(list ?? [])]);
 
 const MENU_CHILD_LIMIT = 4;
 const COLLECTION_LINKS = [
@@ -37,14 +34,38 @@ const QUICK_LINKS = [
   "/accessory/shlangi"
 ];
 const TEXT_ONLY = ["/tobacco", "/pod"];
-const menuLinks = new Set(COLLECTION_LINKS);
+const menuLinks = new Set([
+  ...COLLECTION_LINKS,
+  "/accessory/chasha/elektronni",
+  "/accessory/chasha/hlyniani",
+  "/accessory/chasha/sylikonovi",
+  "/accessory/kalaudi/hornet",
+  "/accessory/kalaudi/kaloud",
+  "/accessory/kalaudi/ocean-hookah",
+  "/accessory/kolbi/pid-rizbu-ta-klik",
+  "/accessory/kolbi/pid-ushchilnyuvach",
+  "/accessory/koshyky-dlia-vuhillia/mya",
+  "/accessory/mundshtuki/hornet",
+  "/accessory/mundshtuki/karma",
+  "/accessory/mundshtuki/z-oholodzhuvachem",
+  "/accessory/personalni-mundshtuki/embery",
+  "/accessory/shhipczi/gorilla",
+  "/accessory/shlangi/yahya",
+  "/accessory/shlangi/z-oholodzhuvachem",
+  "/accessory/shyla-dlia-kalianu/gramm",
+  "/accessory/tarilki/yahya",
+  "/accessory/ushhilnyuvachi/kaya",
+  "/accessory/ushhilnyuvachi/yahya",
+  "/bong/trubky/derevyani",
+  "/bong/trubky/sklyani",
+  "/coal/gorihove/mind",
+  "/coal/kokosove/coaleco",
+  "/coal/kokosove/yahya"
+]);
 for (const category of nav) {
   menuLinks.add(category.link);
   for (const type of category.list ?? []) {
     menuLinks.add(type.link);
-    type.list?.slice(0, MENU_CHILD_LIMIT).forEach(({ link }) => {
-      menuLinks.add(link);
-    });
   }
 }
 
@@ -90,6 +111,21 @@ const hrefs = (html) =>
   [...html.matchAll(/<a [^>]*?href="([^"]+)"/g)].map((m) => m[1]);
 
 const sorted = (links) => [...new Set(links)].sort();
+
+const { Link } = createLoader({})(resolve(src, "utils/navigation/index.ts"));
+const { Menu: LocalizedMenu } = createLoader({
+  "@/componets/atoms": stubs["@/componets/atoms"],
+  "@/utils/navigation": { Link, usePathname: () => "/" }
+})(resolve(src, "componets/molecules/Menu/index.tsx"));
+
+const renderLocalizedMenu = (locale, messages, compact = false) =>
+  renderToStaticMarkup(
+    React.createElement(
+      NextIntlClientProvider,
+      { locale, messages, timeZone: "Europe/Kyiv" },
+      React.createElement(LocalizedMenu, { compact })
+    )
+  );
 
 async function renderLayout() {
   const empty = () => null;
@@ -206,27 +242,22 @@ test("the account opens from the header and the mobile menu only while accounts 
   assert.equal(incomplete.includes('href="/orders"'), false);
 });
 
-test("the menu links every category, type and subtype and the first children of each type", () => {
-  const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 210);
-  assert.equal(menuLinks.size, 132);
-  assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
-  for (const link of [
-    "/accessory/kolbi/pid-ushchilnyuvach",
-    "/accessory/kolbi/pid-rizbu-ta-klik",
-    "/accessory/chasha/hlyniani",
-    "/accessory/chasha/elektronni",
-    "/accessory/chasha/sylikonovi",
-    "/accessory/shlangi/z-oholodzhuvachem",
-    "/accessory/mundshtuki/z-oholodzhuvachem"
-  ]) {
-    assert.ok(hrefs(html).includes(link), link);
-  }
-  for (const brand of ["storm", "hookah", "replica"]) {
-    assert.ok(hrefs(html).includes(`/hookah/${brand}`));
-  }
-  assert.ok(!hrefs(html).includes("/accessory/chasha/hlyniani/gorilla"));
-});
+for (const locale of ["uk", "ru"]) {
+  test(`${locale}: both menus keep all sections, types, hookah brands, subtypes and protected brand links`, () => {
+    const messages = appRequire(`./messages/${locale}.json`);
+    const original = structuredClone(messages.Nav.menu);
+    assert.equal(new Set(allLinks(original)).size, 210);
+    assert.equal(menuLinks.size, 83);
+    for (const compact of [false, true]) {
+      const html = renderLocalizedMenu(locale, messages, compact);
+      const expected = [...menuLinks]
+        .filter((link) => !compact || !COLLECTION_LINKS.includes(link))
+        .map((link) => `/${locale}${link}`);
+      assert.deepEqual(sorted(hrefs(html)), sorted(expected));
+    }
+    assert.deepEqual(messages.Nav.menu, original);
+  });
+}
 
 test("subtypes come first, so a short viewport never hides them", () => {
   const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
@@ -252,18 +283,39 @@ test("subtypes come first, so a short viewport never hides them", () => {
   }
 });
 
-test("every type with children ends with a link to the whole type", () => {
-  const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  for (const category of nav) {
-    for (const type of category.list ?? []) {
-      if (!type.list) continue;
-      const all = new RegExp(
-        `<a href="${RegExp.escape(type.link)}"[^>]*>Усі товари<span class="sr-only">: ${RegExp.escape(type.name)}</span>`
-      );
-      assert.match(html, all, type.link);
+for (const locale of ["uk", "ru"]) {
+  test(`${locale}: only groups with visible children add a second link to the parent`, () => {
+    const messages = appRequire(`./messages/${locale}.json`);
+    const types = messages.Nav.menu.flatMap((item) => item.list ?? []);
+    for (const compact of [false, true]) {
+      const menu = parse(renderLocalizedMenu(locale, messages, compact));
+      const empty = [];
+      for (const type of types) {
+        if (!type.list?.length) continue;
+        const visible = type.list
+          .slice(0, MENU_CHILD_LIMIT)
+          .some((child) => menuLinks.has(child.link));
+        const links = menu.querySelectorAll(`a[href="/${locale}${type.link}"]`);
+        assert.equal(links.length, visible ? 2 : 1, type.link);
+        assert.equal(links[0].text.trim(), type.name);
+        if (visible) {
+          assert.equal(
+            links[1].text.trim(),
+            `${messages.Nav.menuAll}: ${type.name}`
+          );
+          assert.equal(
+            links[1].querySelector(".sr-only").text,
+            `: ${type.name}`
+          );
+        } else {
+          empty.push(type);
+        }
+      }
+      assert.equal(empty.length, 7);
+      assert.equal(panelLayout({ list: empty }, null).columns, 2);
     }
-  }
-});
+  });
+}
 
 test("every panel starts hidden and belongs to its category link", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
@@ -277,19 +329,32 @@ test("every panel starts hidden and belongs to its category link", () => {
   assert.doesNotMatch(html, /aria-expanded="true"/);
 });
 
-test("the fourth child hides on short screens and the rest stay out", () => {
-  const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  const calaudi = nav
-    .find(({ link }) => link === "/accessory")
-    .list.find(({ link }) => link === "/accessory/kalaudi");
-  const fourth = calaudi.list[MENU_CHILD_LIMIT - 1].link;
+test("excluding the first child never promotes the fifth, and new paths keep their slot", () => {
+  const messages = structuredClone(appRequire("./messages/uk.json"));
+  const parent = "/accessory/kalaudi";
+  const { findNavItem } = load(resolve(src, "lib/catalogNav.ts"));
+  const type = findNavItem(messages.Nav.menu, parent);
+  const children = (html) =>
+    hrefs(html).filter((link) => link.startsWith(`/uk${parent}/`));
+  assert.deepEqual(children(renderLocalizedMenu("uk", messages)), [
+    "/uk/accessory/kalaudi/hornet",
+    "/uk/accessory/kalaudi/ocean-hookah",
+    "/uk/accessory/kalaudi/kaloud"
+  ]);
+  type.list[0] = { name: "New brand", link: `${parent}/yahya-new` };
+  const html = renderLocalizedMenu("uk", messages);
+  assert.deepEqual(children(html), [
+    "/uk/accessory/kalaudi/yahya-new",
+    "/uk/accessory/kalaudi/hornet",
+    "/uk/accessory/kalaudi/ocean-hookah",
+    "/uk/accessory/kalaudi/kaloud"
+  ]);
   assert.match(
     html,
     new RegExp(
-      `<li class="\\[@media\\(max-height:760px\\)\\]:hidden"><a href="${fourth}"`
+      `<li class="\\[@media\\(max-height:760px\\)\\]:hidden"><a [^>]*href="/uk${parent}/kaloud"`
     )
   );
-  assert.ok(!hrefs(html).includes(calaudi.list[MENU_CHILD_LIMIT].link));
 });
 
 test("the catalog is rendered on mobile too, hidden by its CSS class", () => {

@@ -1,0 +1,288 @@
+import { totalsQuery } from "@/query/totals";
+import { getMessages, getTranslations } from "next-intl/server";
+
+import {
+  catalogReadResult,
+  listPageTags,
+  markCatalogDegraded
+} from "@/lib/catalogRead";
+import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
+import { fetchCatalogData } from "@/lib/server";
+import { withReadDeadline } from "@/lib/withTimeout";
+import {
+  CATALOG_LANDINGS,
+  catalogLandingOf,
+  getCatalogLandingMessages,
+  landingCountFilters,
+  landingPath
+} from "@/utils/catalog/catalogLandings";
+import type { FilterBrand } from "@/utils/catalog/filterBrands";
+import {
+  type InitialProductList,
+  type ListFilters,
+  buildListFilters
+} from "@/utils/catalog/filters";
+import {
+  getListingSubtypeMessages,
+  getListingTypeMessages
+} from "@/utils/catalog/listingType";
+import { listPageSize } from "@/utils/catalog/productPage";
+import {
+  brandsListedUnderSubtypeOnly,
+  isSubtypeOf,
+  subtypeSlugs,
+  subtypesCoverType
+} from "@/utils/catalog/subtypes";
+import { isUnbranded } from "@/utils/catalog/unbranded";
+import Link from "@/utils/navigation/link";
+import { Category } from "@/utils/types/enum";
+
+interface Listing {
+  locale: "uk" | "ru";
+  category: Category.HOOKAH | Category.ACCESSORY | Category.BONG;
+  type?: string;
+  subtype?: string;
+  currentBrand?: string;
+  brands?: FilterBrand[];
+  types?: { attributes: { slugType: string } }[];
+  initialList: InitialProductList | null;
+  searchParams: ListSearchParams;
+}
+
+interface Target {
+  path: string;
+  name: string;
+  filters: ListFilters;
+  includeFirstPage?: boolean;
+  brand?: string;
+}
+
+// The CMS limits a document to 120 aliases and 4,400 tokens. Read larger groups serially in the same fill.
+const BATCH_SIZE = 100;
+
+async function readTotals(
+  locale: string,
+  filters: ListFilters[],
+  signal: AbortSignal
+) {
+  const totals: number[] = [];
+  for (let offset = 0; offset < filters.length; offset += BATCH_SIZE) {
+    const batch = filters.slice(offset, offset + BATCH_SIZE);
+    const aliases = batch.map((_, i) => `n${i}`);
+    const data = await fetchCatalogData(
+      totalsQuery("ListingNavigationTotals", aliases),
+      {
+        locale,
+        ...Object.fromEntries(aliases.map((key, i) => [key, batch[i]]))
+      },
+      signal
+    );
+    for (const key of aliases) {
+      const value = data?.[key]?.meta?.pagination?.total;
+      if (!Number.isSafeInteger(value) || value < 0)
+        throw new Error("Incomplete listing totals");
+      totals.push(value);
+    }
+  }
+  return totals;
+}
+
+const navigationTranslations = (locale: Listing["locale"]) =>
+  getTranslations({ locale });
+
+function targetsFor(
+  listing: Listing,
+  messages: unknown,
+  t: Awaited<ReturnType<typeof navigationTranslations>>
+) {
+  const { category, type, subtype, currentBrand, types, brands } = listing;
+  const targets: Target[] = [];
+  if (types) {
+    const section = category === Category.BONG ? "Bong" : "Accessory";
+    for (const { attributes } of types) {
+      const { slugType } = attributes;
+      if (!getListingTypeMessages(messages, section, slugType)) continue;
+      targets.push({
+        name: t(`Breadcrumb.${slugType}`),
+        path: `${category}/${slugType}`,
+        filters: buildListFilters({ category, type: slugType })
+      });
+    }
+    return targets;
+  }
+  if (type && !subtype) {
+    for (const slug of subtypeSlugs(type)) {
+      const entry = getListingSubtypeMessages(
+        messages,
+        "Accessory",
+        type,
+        slug
+      );
+      if (typeof entry?.name !== "string") continue;
+      targets.push({
+        path: `${category}/${type}/${slug}`,
+        name: entry.name,
+        filters: buildListFilters({ category, type, subtype: slug })
+      });
+    }
+    if (brandsListedUnderSubtypeOnly(type)) return targets;
+  }
+
+  const targetSubtype = currentBrand ? undefined : subtype;
+  for (const { slug, name } of brands ?? []) {
+    if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(slug) || !name)
+      continue;
+    if (!type && (isUnbranded(slug) || catalogLandingOf("hookah", slug)))
+      continue;
+    if (type && !targetSubtype && isSubtypeOf(type, slug)) continue;
+    const filters = buildListFilters({
+      category,
+      type,
+      subtype: targetSubtype,
+      brandSlug: slug
+    });
+    // The general brand route also checks the brand's linked types. Subtype routes use published products.
+    if (type && !targetSubtype)
+      filters.brand = { slug: { eq: slug }, types: { slugType: { eq: type } } };
+    const label = isUnbranded(slug)
+      ? t(currentBrand ? "Unbranded.inline" : "Unbranded.name")
+      : name;
+    targets.push({
+      path: [category, type, targetSubtype, slug].filter(Boolean).join("/"),
+      name: currentBrand
+        ? t("ListingShortcuts.all", {
+            type: t(`Breadcrumb.${type}`).toLocaleLowerCase(listing.locale),
+            name: label
+          })
+        : label,
+      filters,
+      brand: slug,
+      includeFirstPage:
+        !!currentBrand ||
+        isUnbranded(slug) ||
+        (!!type && !targetSubtype && subtypesCoverType(type))
+    });
+  }
+  if (category === Category.HOOKAH) {
+    for (const landing of CATALOG_LANDINGS) {
+      if (landing.section !== "hookah" || landing.city || landing.selection)
+        continue;
+      const entry = getCatalogLandingMessages(
+        messages,
+        landing.section,
+        landing.slug
+      );
+      if (typeof entry?.name === "string")
+        targets.push({
+          path: landingPath(landing),
+          name: entry.name,
+          filters: landingCountFilters(landing)
+        });
+    }
+  }
+  return targets;
+}
+
+export async function listingShortcuts(listing: Listing) {
+  const { locale, category, type, currentBrand, initialList, searchParams } =
+    listing;
+  const total = initialList?.pagination?.total;
+  if (
+    !total ||
+    !Number.isSafeInteger(total) ||
+    total < 0 ||
+    Object.keys(searchParams ?? {}).length
+  )
+    return null;
+  if (
+    currentBrand &&
+    type &&
+    !subtypesCoverType(type) &&
+    !isUnbranded(currentBrand)
+  )
+    return null;
+  const size = listPageSize(category);
+  if (!type && total <= size) return null;
+  const [messages, t] = await Promise.all([
+    getMessages({ locale }),
+    navigationTranslations(locale)
+  ]);
+  const targets = targetsFor(listing, messages, t).filter(
+    (target) => target.includeFirstPage || total > size
+  );
+  if (!targets.length) return null;
+  const filters = targets.map((target) => target.filters);
+  const timeout = Math.min(3000, listingReadBudget(searchParams).timeoutMs);
+  if (timeout <= 0) {
+    markCatalogDegraded();
+    return null;
+  }
+  let totals: number[];
+  try {
+    const result = await withReadDeadline(
+      (signal) =>
+        catalogReadResult({
+          key: ["listing-navigation", locale, JSON.stringify(filters)],
+          pageTags: listPageTags({ category, type }),
+          load: (source) => readTotals(locale, filters, source),
+          signal
+        }),
+      timeout,
+      "Listing navigation timed out"
+    );
+    if (!result.current || !result.confirmed) {
+      markCatalogDegraded();
+      return null;
+    }
+    totals = result.value;
+  } catch {
+    markCatalogDegraded();
+    return null;
+  }
+
+  const materialBrand =
+    currentBrand && type && brandsListedUnderSubtypeOnly(type);
+  const links = new Map<string, string>();
+  targets.forEach(({ path, name, includeFirstPage, brand }, index) => {
+    if (currentBrand && currentBrand !== brand) return;
+    const count = totals[index];
+    if (!count) return;
+    if (currentBrand ? count < total : count > total) {
+      markCatalogDegraded();
+      return;
+    }
+    const pages = Math.ceil(count / size);
+    // A single material can own the whole brand. Its general URL then has the material canonical.
+    if (materialBrand && (count === total || pages !== 2)) return;
+    const href = `/${locale}/${path}`;
+    if (includeFirstPage) links.set(href, name);
+    // Longer series already have a next and a previous page linking to page two.
+    if (pages === 2 && (!currentBrand || materialBrand)) {
+      links.set(
+        `${href}?page=2`,
+        `${name} ${t("Pagination.pageSuffix", { page: 2 })}`
+      );
+    }
+  });
+  if (!links.size) return null;
+  return (
+    <nav
+      aria-label={t("ListingShortcuts.title")}
+      className="mt-8 mx-auto w-full max-w-4xl"
+    >
+      <ul className="flex flex-wrap gap-2">
+        {Array.from(links, ([href, name]) => (
+          <li key={href}>
+            <Link
+              href={href}
+              prefetch={false}
+              className="inline-flex min-h-9 items-center rounded-full bg-light px-3 text-sm text-black md:hover:bg-black md:hover:text-white"
+            >
+              {name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

@@ -18,6 +18,7 @@ import {
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -89,6 +90,13 @@ export default async function Bong(props: {
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {await listingShortcuts({
+        locale,
+        category: Category.BONG,
+        searchParams,
+        initialList,
+        types
+      })}
       {laterPage ? null : (
         <SectionText
           sections={t.raw("Main.sections") as TextSection[]}

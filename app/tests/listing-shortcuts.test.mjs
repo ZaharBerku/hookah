@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import {
+  createCatalogState,
+  createIncrementalCache,
+  withCatalogState
+} from "./support/catalog-state.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { runInRender } from "./support/next-store.mjs";
+
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { createTranslator } = appRequire("next-intl");
+const { parse } = appRequire("next/dist/compiled/node-html-parser");
+const messages = (locale) => appRequire(`./messages/${locale}.json`);
+const empty = () => null;
+const brand = (slug, name = slug) => ({ slug, name });
+const unbranded = brand("hookah-store", "Hookah Store");
+
+function fixture(
+  t,
+  { brands = [], types = [], total = 300, brandTotal = total, count }
+) {
+  const state = createCatalogState();
+  const incrementalCache = createIncrementalCache();
+  const calls = [];
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = withCatalogState(state, async (_url, init) => {
+    const { variables, query } = JSON.parse(init.body);
+    const { locale, ...filters } = variables;
+    calls.push({ locale, filters, query });
+    const data = {};
+    for (const [key, filter] of Object.entries(filters)) {
+      const value = count(filter, locale);
+      if (value !== undefined)
+        data[key] = { meta: { pagination: { total: value } } };
+    }
+    return Response.json({ data });
+  });
+  const rows = brands.map((attributes) => ({ attributes }));
+  const filters = async () => ({
+    page: "/accessory/*",
+    initialFilter: { filter: [], brands }
+  });
+  const stubs = {
+    "@/componets/molecules": { Breadcrumb: empty, Head: empty },
+    "@/componets/pages": { ProductsPage: empty, BrandPage: empty },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ: empty },
+    "@/componets/organisms/SectionArticles": { SectionArticles: empty },
+    "@/componets/organisms/SectionText": { SectionText: empty },
+    "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
+    "@/lib/categoryTypes": {
+      getPopulatedCategoryTypes: async () => ({
+        loading: false,
+        data: {
+          types: {
+            data: types.map((slugType) => ({ attributes: { slugType } }))
+          }
+        }
+      })
+    },
+    "@/lib/listingFilter": {
+      listingFilter: filters,
+      listingFilterOrShared: filters
+    },
+    "@/lib/subtypes": {
+      subtypeChips: async () => [{ slug: "pid-ushchilnyuvach", name: "Seal" }],
+      loadSubtypeBrands: async () => rows
+    },
+    "@/lib/productList": {
+      canonicalListPage: ({ page }) => +(page ?? 1),
+      listingReadBudget: () => ({ timeoutMs: 3000 }),
+      getInitialProductList: async ({ brandSlug }) => {
+        const size = brandSlug ? brandTotal : total;
+        return {
+          products: size ? [{}] : [],
+          pagination: {
+            page: 1,
+            total: size,
+            pageSize: 48,
+            pageCount: Math.ceil(size / 48)
+          }
+        };
+      }
+    },
+    "@/utils/helpers": { getLocale: ({ locale }) => locale },
+    "next-intl/server": {
+      getMessages: async ({ locale }) => messages(locale),
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({
+          locale,
+          messages: messages(locale),
+          namespace,
+          onError: (error) => {
+            throw error;
+          }
+        })
+    }
+  };
+  const load = createLoader(stubs);
+  stubs["@/lib/server"] = {
+    ...load(resolve(src, "lib/server.tsx")),
+    getCachedQuery: async () => ({
+      data: { brands: { data: rows } },
+      loading: false
+    })
+  };
+  const render = async (route, params = {}, searchParams = {}) => {
+    const store = {
+      incrementalCache,
+      isStaticGeneration: true,
+      revalidate: false
+    };
+    const page = load(resolve(src, `app/[locale]/${route}/page.tsx`)).default;
+    const html = await runInRender(store, async () =>
+      renderToStaticMarkup(
+        await page({ params: { locale: "uk", ...params }, searchParams })
+      )
+    );
+    const doc = parse(html);
+    const links = doc.querySelectorAll("nav[aria-label] a[href]");
+    for (const a of links) {
+      assert.ok(a.text.trim());
+      assert.ok(!a.closest("[hidden]"));
+      assert.doesNotMatch(a.getAttribute("rel") ?? "", /nofollow/);
+    }
+    return { hrefs: links.map((a) => a.getAttribute("href")), html, store };
+  };
+  return { state, calls, render };
+}
+
+test("one cached read covers brands and paginated hookah filters, excluding single selections and cities", async (t) => {
+  const { calls, render } = fixture(t, {
+    brands: [
+      brand("karma", "Karma"),
+      brand("one"),
+      brand("long"),
+      unbranded,
+      brand("absent")
+    ],
+    count: (f) =>
+      f.currentProduct?.hookah?.connectionType?.eq === "click"
+        ? 96
+        : { karma: 49, one: 48, long: 97, "hookah-store": 51 }[
+            f.brand?.slug?.eq
+          ] ?? 0
+  });
+  const [result, second] = await Promise.all([
+    render("hookah"),
+    render("hookah")
+  ]);
+  const click = "kalyany-z-klik-zyednannyam";
+  assert.deepEqual(result.hrefs.sort(), [
+    `/uk/hookah/${click}?page=2`,
+    "/uk/hookah/karma?page=2"
+  ]);
+  assert.deepEqual(second.hrefs.sort(), result.hrefs);
+  assert.match(result.html, /Karma.*стор\. 2/);
+  assert.equal(calls.length, 1);
+  assert.ok(
+    Object.values(calls[0].filters).every(
+      (f) =>
+        f.category?.name?.eq === "hookah" &&
+        (f.brand || f.currentProduct || f.name || f.price)
+    )
+  );
+  assert.ok(result.store.tags.includes("catalog:l:hookah"));
+  assert.deepEqual((await render("hookah", {}, { page: "2" })).hrefs, []);
+  assert.deepEqual((await render("hookah", {}, { sort: "cheap" })).hrefs, []);
+  assert.equal(calls.length, 1);
+});
+
+test("only supported child types have shortcuts, using localized counts and labels", async (t) => {
+  const { render } = fixture(t, {
+    types: ["shhipczi", "bonhy", "missing"],
+    count: (f, locale) =>
+      locale === "ru" || f.category.name.eq === "bong" ? 65 : 11
+  });
+  assert.deepEqual((await render("accessory")).hrefs, []);
+  const ru = await render("accessory", { locale: "ru" });
+  assert.deepEqual(ru.hrefs, ["/ru/accessory/shhipczi?page=2"]);
+  assert.match(ru.html, /Щипцы.*стр\. 2/);
+  assert.deepEqual((await render("bong")).hrefs, ["/uk/bong/bonhy?page=2"]);
+});
+
+test("covered types expose real collections and subtype brand pages link back to the wider listing", async (t) => {
+  const { render, calls } = fixture(t, {
+    brands: [
+      brand("craft", "Craft"),
+      brand("steamulation"),
+      unbranded,
+      brand("gone"),
+      brand("2x2-hookah")
+    ],
+    brandTotal: 1,
+    count: (f) => {
+      if (!f.brand) return 0;
+      assert.equal(f.brand.types.slugType.eq, "kolbi");
+      return (
+        { craft: 1, steamulation: 2, "hookah-store": 1, "2x2-hookah": 87 }[
+          f.brand.slug.eq
+        ] ?? 0
+      );
+    }
+  });
+  const type = "kolbi";
+  const url = "/uk/accessory/kolbi/";
+  const result = await render("accessory/[type]", { type });
+  assert.deepEqual(
+    result.hrefs.sort(),
+    [
+      "2x2-hookah",
+      "2x2-hookah?page=2",
+      "craft",
+      "hookah-store",
+      "steamulation"
+    ].map((x) => url + x)
+  );
+  assert.match(result.html, /Без бренду/);
+  assert.doesNotMatch(result.html, /Hookah Store/);
+  const route = "accessory/[type]/pid-ushchilnyuvach/[brand]";
+  const before = calls.length;
+  for (const slug of ["craft", "steamulation", "hookah-store"]) {
+    const broader = await render(route, { type, brand: slug });
+    assert.deepEqual(broader.hrefs, [url + slug]);
+    assert.doesNotMatch(broader.html, /Hookah Store/);
+    assert.ok(broader.store.tags.includes("catalog:l:accessory:t:kolbi"));
+  }
+  assert.ok(calls.length <= before + 1);
+});
+
+test("material listings count their own items and only cross to a distinct broader bowl listing", async (t) => {
+  const { render } = fixture(t, {
+    brands: [brand("gusto-bowls", "Gusto Bowls"), brand("lavart")],
+    total: 100,
+    brandTotal: 50,
+    count: (f) => (f.brand?.slug.eq === "gusto-bowls" && !f.subtype ? 51 : 50)
+  });
+  const route = "accessory/[type]/hlyniani";
+  const type = "chasha";
+  const result = await render(route, { type });
+  assert.deepEqual(result.hrefs.sort(), [
+    "/uk/accessory/chasha/hlyniani/gusto-bowls?page=2",
+    "/uk/accessory/chasha/hlyniani/lavart?page=2"
+  ]);
+  const distinct = await render(route + "/[brand]", {
+    type,
+    brand: "gusto-bowls"
+  });
+  assert.ok(distinct.hrefs.includes("/uk/accessory/chasha/gusto-bowls?page=2"));
+  assert.deepEqual(
+    (await render(route + "/[brand]", { type, brand: "lavart" })).hrefs,
+    []
+  );
+});
+
+test("a single unbranded product has a neutral way in from its own type and subtype", async (t) => {
+  const { render } = fixture(t, {
+    brands: [unbranded],
+    total: 1,
+    count: () => 1
+  });
+  for (const [type, suffix] of [
+    ["kalaudi", ""],
+    ["kolbi", "/pid-rizbu-ta-klik"]
+  ]) {
+    const result = await render("accessory/[type]" + suffix, { type });
+    assert.deepEqual(result.hrefs, [
+      `/uk/accessory/${type}${suffix}/hookah-store`
+    ]);
+    assert.match(result.html, /Без бренду/);
+    assert.doesNotMatch(result.html, /Hookah Store/);
+  }
+});
+
+test("an incomplete update cannot publish a stale second page, and a valid publication recovers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let total = 53;
+  const { calls, render, state } = fixture(t, {
+    types: ["bonhy"],
+    count: () => total
+  });
+  const first = await render("bong");
+  assert.deepEqual(first.hrefs, ["/uk/bong/bonhy?page=2"]);
+  await render("bong");
+  assert.equal(calls.length, 1);
+  for (const value of [undefined, 0, 48, 51]) {
+    total = value;
+    state.advance(5000);
+    state.publish({ products: [{ compositeId: "20-bong" }] });
+    const result = await render("bong");
+    assert.deepEqual(result.hrefs, value === 51 ? first.hrefs : []);
+    if (value === undefined) assert.equal(result.store.revalidate, 60);
+  }
+});
+
+test("a child cannot advertise more products than its parent during a publication", async (t) => {
+  const { render } = fixture(t, {
+    total: 49,
+    types: ["bonhy"],
+    count: () => 50
+  });
+  const result = await render("bong");
+  assert.deepEqual(result.hrefs, []);
+  assert.equal(result.store.revalidate, 60);
+});
+
+test("a large brand group stays within CMS query limits and shares both batches", async (t) => {
+  const { render, calls } = fixture(t, {
+    brands: Array.from({ length: 125 }, (_, index) => brand("brand-" + index)),
+    count: (filter) => (filter.brand?.slug.eq === "brand-124" ? 50 : 1)
+  });
+  const [first, second] = await Promise.all([
+    render("hookah"),
+    render("hookah")
+  ]);
+  assert.deepEqual(first.hrefs, ["/uk/hookah/brand-124?page=2"]);
+  assert.deepEqual(first.hrefs, second.hrefs);
+  assert.equal(calls.length, 2);
+  for (const { filters, query } of calls) {
+    assert.ok(Object.keys(filters).length <= 100);
+    appRequire("graphql").parse(query, { maxTokens: 4400 });
+  }
+});

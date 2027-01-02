@@ -21,6 +21,7 @@ import {
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -126,6 +127,13 @@ export default async function Hookah(props: {
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {await listingShortcuts({
+        locale,
+        category: Category.HOOKAH,
+        searchParams,
+        initialList,
+        brands: filter.initialFilter?.brands
+      })}
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       {laterPage ? null : (
         <SectionText

@@ -10637,6 +10637,10 @@
       }
     }
   },
+  "ListingShortcuts": {
+    "title": "Швидкі переходи в каталозі",
+    "all": "Усі {type} {name}"
+  },
   "Pagination": {
     "label": "Сторінки каталогу",
     "pageSuffix": "— стор. {page}",

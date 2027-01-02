@@ -21,6 +21,7 @@ import {
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -106,6 +107,13 @@ export default async function Accessory(props: {
       <Head
         structuredData={productItemListJsonLd(getLocale(params), initialList)}
       />
+      {await listingShortcuts({
+        locale: getLocale(params),
+        category: Category.ACCESSORY,
+        searchParams,
+        initialList,
+        types: data.types.data
+      })}
       <SectionArticles
         locale={getLocale(params)}
         category={Category.ACCESSORY}

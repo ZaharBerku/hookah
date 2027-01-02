@@ -10640,6 +10640,10 @@
       }
     }
   },
+  "ListingShortcuts": {
+    "title": "Быстрые переходы в каталоге",
+    "all": "Все {type} {name}"
+  },
   "Pagination": {
     "label": "Страницы каталога",
     "pageSuffix": "— стр. {page}",

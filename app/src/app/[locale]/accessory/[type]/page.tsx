@@ -19,6 +19,7 @@ import {
 import { listingFilterOrShared } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
+import { listingShortcuts } from "@/lib/listingShortcuts";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -140,6 +141,14 @@ export default async function CoalType(props: {
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {await listingShortcuts({
+        locale,
+        category: Category.ACCESSORY,
+        searchParams,
+        initialList,
+        type: params.type,
+        brands: filter.initialFilter?.brands
+      })}
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (
         <SectionFAQ

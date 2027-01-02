@@ -25,7 +25,7 @@ const messages = Object.fromEntries(
 );
 const BUY_HOOKAH = { uk: "купити кальян", ru: "купить кальян" };
 
-// Brand listings of the live sitemap; isLiveRoute knows only those with texts of their own.
+// Known brand listings, indexable or not.
 const brandPages = new Set(
   JSON.parse(
     readFileSync(
@@ -35,8 +35,6 @@ const brandPages = new Set(
   )
 );
 const pathOf = (locale, href) => href.slice(`/${locale}/`.length);
-const isLiveLink = (locale, href) =>
-  isLiveRoute(messages[locale], href) || brandPages.has(pathOf(locale, href));
 
 const HOOKAH_ARTICLES = [
   "budova-kalianu",
@@ -157,6 +155,7 @@ const CATEGORY_TARGETS = [
   "tobacco",
   "coal"
 ];
+// Each page was checked in both locales to answer 200, be indexable and have products in stock.
 const BRAND_LINKS = {
   "yak-pochystyty-kalian": [
     "accessory/shchitky-ta-ochyshchuvachi/storm",
@@ -175,11 +174,20 @@ const BRAND_LINKS = {
   ],
   "perkolyator-u-bonhu": ["bong/bonhy/grace-glass", "bong/bonhy/mistiq"],
   "shcho-take-vodnyk": ["bong/bonhy/mistiq", "bong/shlify/amsterdam"],
-  "yak-vybraty-trubku": ["bong/trubky/mistiq", "bong/trubky/champ-high"],
+  "yak-vybraty-trubku": ["bong/trubky/amsterdam", "bong/hryndery/mistiq"],
   "yak-zapravyty-podik": [
     "pod/pod-systemy/elf-bar",
     "pod/pod-systemy/vaporesso"
   ]
+};
+const checkedBrandPages = new Set(Object.values(BRAND_LINKS).flat());
+const isLiveLink = (locale, href) =>
+  isLiveRoute(messages[locale], href) ||
+  checkedBrandPages.has(pathOf(locale, href));
+
+// Brand pages the article's own FAQ in the CMS already links.
+const FAQ_BRAND_LINKS = {
+  "yak-vybraty-trubku": ["bong/trubky/mistiq", "bong/trubky/champ-high"]
 };
 
 const load = createLoader({
@@ -377,9 +385,21 @@ test("articles on branded goods link the live pages of those brands by name", as
         assert.ok(link.text.toLowerCase().includes(brand), link.text);
       }
       const counted = destinations.filter(
-        (path) => CATEGORY_TARGETS.includes(path) || brandPages.has(path)
+        (path) => CATEGORY_TARGETS.includes(path) || checkedBrandPages.has(path)
       );
       assert.ok(counted.length >= 2, `${locale}/${slug}`);
+    }
+  }
+});
+
+test("a see-also block does not repeat the brand pages its article links in the FAQ", async () => {
+  for (const locale of locales) {
+    for (const [slug, paths] of Object.entries(FAQ_BRAND_LINKS)) {
+      const { links } = await seeAlso(locale, slug);
+      const repeated = links
+        .map(({ href }) => pathOf(locale, href))
+        .filter((path) => paths.includes(path));
+      assert.deepEqual(repeated, [], `${locale}/${slug}`);
     }
   }
 });

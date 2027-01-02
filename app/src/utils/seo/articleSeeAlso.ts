@@ -36,8 +36,8 @@ export const SEE_ALSO_LINKS = [
   "mistiqPercolators",
   "mistiqGravityBong",
   "amsterdamBowls",
-  "mistiqPipes",
-  "champHighPipes",
+  "amsterdamPipes",
+  "mistiqPocketGrinders",
   "elfBarPods",
   "vaporessoPods"
 ] as const;
@@ -112,9 +112,9 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   ],
   "yak-vybraty-trubku": [
     "pipes",
-    "mistiqPipes",
-    "champHighPipes",
+    "amsterdamPipes",
     "grinders",
+    "mistiqPocketGrinders",
     "bong"
   ],
   "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],

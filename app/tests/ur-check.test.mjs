@@ -165,6 +165,83 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
+test("baseline comparisons require equivalent known crawl parameters across origins", async (t) => {
+  const routes = {
+    "/": "",
+    "/uk":
+      '<a href="/uk/bong">Bong</a><a href="?page=2">Page</a><a href="?sort=name">Sort</a>',
+    "/uk/bong": '<a href="/uk">Home</a>',
+    "/uk?page=2": '<a href="/uk/bong">Bong</a>',
+    "/uk?sort=name": '<a href="/uk">Home</a>',
+    "/sitemap.xml": sitemap("/uk", "/uk/bong")
+  };
+  const first = await fixture(t, routes);
+  const second = await fixture(t, routes);
+  const target = ["/uk", "--targets", "/uk/bong"];
+  const before = await first.run(...target);
+  assert.equal(before.code, 0);
+  const baseline = ["--baseline", join(first.dir, before.output)];
+  const incompatible = await second.run(
+    ...target,
+    ...baseline,
+    "--crawl-params",
+    "sort"
+  );
+  assert.equal(incompatible.code, 2);
+  assert.match(incompatible.stderr, /crawl-params/i);
+  assert.doesNotMatch(incompatible.stdout, /\[was /);
+  assert.equal(second.requests.length, 0);
+  assert.equal((await second.run(...target, ...baseline)).code, 0);
+  const both = await first.run(...target, "--crawl-params", "page,sort");
+  const equivalent = await second.run(
+    ...target,
+    "--baseline",
+    join(first.dir, both.output),
+    "--crawl-params",
+    " sort, page,sort "
+  );
+  assert.equal(equivalent.code, 0, equivalent.stderr);
+  assert.match(equivalent.stdout, /\[was /);
+});
+
+test("robots metadata and headers keep directive values separate from index and follow rules", async (t) => {
+  const link = '<a href="/uk/target">Target</a>';
+  const meta = (content) => `<meta name="robots" content="${content}">`;
+  const cases = {
+    image: { body: meta("index, follow, max-image-preview:none") + link },
+    space: { body: meta("index follow MAX-image-preview: none") + link },
+    none: { body: meta("none") + link },
+    separate: { body: meta("index, follow") + meta("noindex nofollow") + link },
+    header: {
+      body: meta("index, max-image-preview:none") + link,
+      headers: { "x-robots-tag": "googlebot: noindex follow" }
+    },
+    "header-nofollow": {
+      body: meta("index, follow") + link,
+      headers: { "x-robots-tag": "max-image-preview: none, nofollow" }
+    },
+    "header-none": { body: link, headers: { "x-robots-tag": "none" } }
+  };
+  const paths = Object.keys(cases).map((name) => "/uk/" + name);
+  const { run } = await fixture(t, {
+    "/": "",
+    "/uk": paths.map((path) => `<a href="${path}">Case</a>`).join(""),
+    ...Object.fromEntries(
+      Object.entries(cases).map(([name, entry]) => ["/uk/" + name, entry])
+    ),
+    "/uk/target": "",
+    "/sitemap.xml": sitemap("/uk", ...paths, "/uk/target")
+  });
+  const { code, report } = await run("/uk", "--targets", "/uk/target");
+  assert.equal(code, 0);
+  assert.deepEqual(
+    report.noindex.map(({ url }) => new URL(url).pathname).sort(),
+    ["/uk/header", "/uk/header-none", "/uk/none", "/uk/separate"]
+  );
+  assert.equal(report.summary.nofollowInternal, 4);
+  assert.equal(report.targets[0].inlinks, 3);
+});
+
 test("a foreign canonical warns on any page and fails the target check", async (t) => {
   const { run, origin } = await fixture(t, {
     "/": "",

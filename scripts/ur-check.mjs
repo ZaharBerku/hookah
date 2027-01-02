@@ -120,6 +120,14 @@ function readBaseline(path) {
   } catch (e) {
     fail("Cannot open baseline or report: " + e.message);
   }
+  const params = data?.meta?.options?.crawlParams;
+  if (params !== undefined) {
+    if (!Array.isArray(params) || !params.every((key) => typeof key === "string"))
+      fail("Invalid --crawl-params in baseline: " + path);
+    const keys = new Set(params.map((key) => key.trim()).filter(Boolean));
+    if (keys.size !== CRAWL_PARAMS.size || [...keys].some((key) => !CRAWL_PARAMS.has(key)))
+      fail("Incompatible --crawl-params in baseline: " + path);
+  }
   const counts = ["htmlPages", "medianLinks", "weakPages", "linksToRedirects", "linksToBroken"];
   if (
     data?.meta?.prefix !== PREFIX ||
@@ -175,7 +183,7 @@ const regionOf = (stack) =>
         : "content";
 
 function parseHtml(html) {
-  const out = { links: [], canonical: null, robots: "", hreflang: 0 };
+  const out = { links: [], canonical: null, robots: [], hreflang: 0 };
   const stack = [];
   let a = null;
   let last = 0;
@@ -228,12 +236,18 @@ function parseHtml(html) {
       else if (rel === "alternate" && at.hreflang) out.hreflang++;
     } else if (tag === "meta") {
       const at = attrs(m[4]);
-      if ((at.name || "").toLowerCase() === "robots") out.robots += " " + (at.content || "");
+      if ((at.name || "").toLowerCase() === "robots") out.robots.push(at.content || "");
     }
   }
   if (a) close();
   return out;
 }
+
+const robotsDirectives = (value) =>
+  value
+    .toLowerCase()
+    .replace(/\bmax-[\w-]+\s*:\s*[^,\s]+/g, "")
+    .split(/[,\s:]+/);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function request(url) {
@@ -297,9 +311,9 @@ async function load(url, depth) {
     const doc = parseHtml(await res.text());
     rec.parsed = true;
     rec.canonical = doc.canonical ? normalize(doc.canonical, url)?.href ?? null : null;
-    const robots = doc.robots + " " + (res.headers.get("x-robots-tag") || "");
-    rec.noindex = /\b(noindex|none)\b/i.test(robots);
-    const nofollow = /\b(nofollow|none)\b/i.test(robots);
+    const robots = new Set([...doc.robots, res.headers.get("x-robots-tag") || ""].flatMap(robotsDirectives));
+    rec.noindex = robots.has("noindex") || robots.has("none");
+    const nofollow = robots.has("nofollow") || robots.has("none");
     rec.hreflang = doc.hreflang;
     for (const l of doc.links) {
       const u = normalize(l.href, url);

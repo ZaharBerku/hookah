@@ -351,11 +351,10 @@ export const listKey = (
     sort === "recommended" ? [locale, filters] : [locale, filters, sort]
   );
 
-const MAX_LIST_PAGE = 9999;
+export const MAX_LIST_PAGE = 9999;
 
 export const parseListPage = (value: unknown) => {
   const last = Array.isArray(value) ? value.at(-1) : value;
   if (typeof last !== "string" || !/^[1-9]\d*$/.test(last)) return 1;
-  const page = Number(last);
-  return page <= MAX_LIST_PAGE ? page : 1;
+  return Math.min(Number(last), MAX_LIST_PAGE + 1);
 };

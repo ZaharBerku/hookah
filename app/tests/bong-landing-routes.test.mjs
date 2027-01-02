@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { redirectOf } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { ApolloError } = appRequire("@apollo/client/errors");
@@ -115,8 +114,7 @@ const loadModule = (file, answer = strapi(), calls = []) => {
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      },
-      permanentRedirect: appRequire("next/navigation").permanentRedirect
+      }
     },
     "@/lib/server": { cachedQuery }
   })(resolve(TYPE_DIR, file));
@@ -408,6 +406,9 @@ for (const locale of LOCALES) {
     );
 
     const tree = await route.default(request(locale, { page: "3" }));
+    assert.equal(find(tree, Head).props.structuredData, undefined);
+    assert.equal(find(tree, SectionFAQ), undefined);
+    assert.equal(find(tree, SectionText), undefined);
     assert.equal(
       find(tree, ProductsPage).props.label,
       `${entry.title} ${pageSuffix}`
@@ -435,20 +436,16 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a landing page past the last one redirects to its last page in ${locale}`, async () => {
-    const path = `/${locale}/bong/bonhy/sklyani`;
-    // The fake Strapi counts pages of 24.
-    for (const [total, page, last] of [
-      [30, "5", `${path}?page=2`],
-      [0, "2", path]
+  test(`a landing page past the end is not found in ${locale}`, async () => {
+    for (const [total, page] of [
+      [30, "3"],
+      [0, "2"],
+      [30, "10000"]
     ]) {
       const route = loadRoute("sklyani", strapi({ total }));
       await assert.rejects(
         route.default(request(locale, { page })),
-        (error) => {
-          assert.deepEqual(redirectOf(error), { url: last, status: 308 });
-          return true;
-        }
+        isNotFound
       );
       await route.generateMetadata(request(locale, { page }));
     }

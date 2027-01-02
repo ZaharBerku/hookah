@@ -995,6 +995,31 @@ for (const locale of LOCALES) {
   });
 }
 
+test("one-page selections reject further pages before loading any cards", async () => {
+  for (const locale of LOCALES) {
+    for (const [section, slug] of [
+      ["swipe", "kyiv"],
+      ["hookah", "kalyany-dlia-domu"],
+      ["hookah", "lviv"]
+    ]) {
+      const calls = [];
+      const route = loadLanding({ calls }).catalogLandingRoute(section, slug);
+      for (const page of ["2", ["1", "3"], "10000", "9".repeat(500)]) {
+        await assert.rejects(
+          route.Page(request(locale, { page, sort: "cheap" })),
+          isNotFound,
+          `${locale}/${section}/${slug}`
+        );
+        const metadata = await route.generateMetadata(
+          request(locale, { page, sort: "cheap" })
+        );
+        assert.equal(metadata.robots, undefined);
+      }
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
 test("clean Swipe city URLs are served from their static copy, and a selection moves its list parameters to its clean URL", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");
   globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -1013,7 +1038,7 @@ test("clean Swipe city URLs are served from their static copy, and a selection m
           response.headers.get("x-middleware-rewrite"),
           `https://store.example/${locale}/cached-listing/tobacco/swipe/${city}`
         );
-        for (const query of ["?page=2", "?sort=cheap"]) {
+        for (const query of ["?page=1", "?sort=cheap"]) {
           const listed = await middleware(
             new NextRequest(`https://store.example${path}${query}`)
           );
@@ -1061,7 +1086,7 @@ test("the home landing moves list parameters to its clean URL", async () => {
         clean.headers.get("x-middleware-rewrite"),
         `https://store.example/${locale}/cached-listing/hookah/kalyany-dlia-domu`
       );
-      for (const query of ["?page=2", "?sort=cheap"]) {
+      for (const query of ["?page=1", "?sort=cheap"]) {
         const listed = await middleware(new NextRequest(url + query));
         assert.equal(listed.status, 308, query);
         assert.equal(listed.headers.get("location"), url, query);
@@ -1279,7 +1304,7 @@ test("city routes serve cached copies and only selections strip list parameters"
             `https://store.example/${locale}/cached-listing/${path}`
           );
           const redirect = await middleware(
-            new NextRequest(`${url}?page=2&sort=cheap&utm_source=test`)
+            new NextRequest(`${url}?page=1&sort=cheap&utm_source=test`)
           );
           if (
             section === "hookah" ||

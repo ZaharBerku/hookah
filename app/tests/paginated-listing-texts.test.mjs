@@ -265,6 +265,31 @@ const texts = (tree) => [
 const render = (file, locale, params, searchParams) =>
   loadRoute(file).default({ params: { locale, ...params }, searchParams });
 
+test("top products only falls back to the browser on the first page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const delayed = Promise.withResolvers();
+  const page = loadRoute(
+    "app/[locale]/top-products/page.tsx",
+    messages,
+    async (request) => {
+      await delayed.promise;
+      return answer(request);
+    }
+  ).default;
+  const read = (pageNumber) =>
+    page({ params: { locale: "uk" }, searchParams: { page: pageNumber } });
+  const first = read(["4", "1"]);
+  const last = read("3");
+  const overrun = assert.rejects(read(["1", "4"]), /NEXT_NOT_FOUND/);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(3000);
+  assert.equal(list(await first).props.initialList, null);
+  t.mock.timers.tick(600);
+  delayed.resolve();
+  await overrun;
+  assert.equal(list(await last).props.initialList.pagination.page, 3);
+});
+
 const WITHOUT_ITEM_LIST = ["top products", "new products", "discount products"];
 for (const [name, file, params] of ROUTES.filter(
   ([name]) => !WITHOUT_ITEM_LIST.includes(name)
@@ -601,19 +626,17 @@ for (const locale of LOCALES) {
 }
 
 for (const locale of LOCALES) {
-  test(`${locale} a city selection is one page, so a page parameter keeps its texts`, async () => {
-    const tree = await render(
-      "app/[locale]/hookah/kyiv/page.tsx",
-      locale,
-      {},
-      {
-        page: "3"
-      }
-    );
+  test(`${locale} a city selection serves its texts on page one and rejects later pages`, async () => {
+    const file = "app/[locale]/hookah/kyiv/page.tsx";
+    const tree = await render(file, locale, {}, { page: "1" });
     assert.equal(all(tree, LandingSelection).length, 1);
     assert.equal(all(tree, SectionFAQ).length, 1);
     assert.equal(all(tree, CityDelivery).length, 1);
     assert.ok(schemaTypes(tree).includes("FAQPage"));
+    await assert.rejects(
+      render(file, locale, {}, { page: "3" }),
+      /NEXT_NOT_FOUND/
+    );
   });
 
   test(`${locale} a city listing shows its delivery block on page 1 only`, async () => {

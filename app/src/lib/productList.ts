@@ -1,5 +1,5 @@
 import type { DocumentNode } from "graphql";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import {
   type StorePolicy,
@@ -9,13 +9,14 @@ import {
 } from "@/lib/catalogRead";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline, withTimeout } from "@/lib/withTimeout";
 import {
   DISCOUNT_LIST_FILTER,
   PROMO_LIST_FILTER,
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
+  MAX_LIST_PAGE,
   PAGE_PARAM,
   buildListFilters,
   listKey,
@@ -23,7 +24,6 @@ import {
   parseListPage,
   sameFilters
 } from "@/utils/catalog/filters";
-import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
   type ProductPage,
   fetchProductPage,
@@ -48,8 +48,6 @@ interface InitialProductListInput {
   defaultFilter?: ListFilters;
   landing?: LandingFilter | null;
   timeoutMs?: number;
-  // The listing's own path without the locale; a page past its end then moves to the last page.
-  path?: string;
 }
 
 type InitialListRoute = Pick<
@@ -72,17 +70,19 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
 export const CLIENT_LIST_TIMEOUT_MS = 3000;
 
 // Next passes the same searchParams object when it renders metadata again for an error.
-const requestDeadlines = new WeakMap<ListSearchParams, number>();
+const requestStarts = new WeakMap<ListSearchParams, number>();
 
-export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
-  const clientFallback = Object.keys(searchParams).some(
-    (key) => key !== PAGE_PARAM
-  );
+export const listingReadBudget = (
+  searchParams: ListSearchParams = {},
+  { requireBounds = false } = {}
+) => {
+  const clientFallback =
+    !requireBounds &&
+    Object.keys(searchParams).some((key) => key !== PAGE_PARAM);
   const now = Date.now();
-  const deadline =
-    requestDeadlines.get(searchParams) ??
-    now + (clientFallback ? CLIENT_LIST_TIMEOUT_MS : 40_000);
-  requestDeadlines.set(searchParams, deadline);
+  const start = requestStarts.get(searchParams) ?? now;
+  requestStarts.set(searchParams, start);
+  const deadline = start + (clientFallback ? CLIENT_LIST_TIMEOUT_MS : 40_000);
   return { clientFallback, timeoutMs: Math.max(0, deadline - now) };
 };
 
@@ -132,11 +132,12 @@ export const getInitialProductList = async ({
   searchParams,
   query,
   timeoutMs,
-  path,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
-  const budget = listingReadBudget(searchParams);
   const page = parseListPage(searchParams?.[PAGE_PARAM]);
+  if (page > MAX_LIST_PAGE) notFound();
+  const requireBounds = page > 1 && timeoutMs === undefined;
+  const budget = listingReadBudget(searchParams, { requireBounds });
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
   const urlFilters = parseFilterParams(toEntries(searchParams));
@@ -147,39 +148,59 @@ export const getInitialProductList = async ({
     !projection && isPromoList(route)
       ? PROMO_LIST_PAGE_TAGS
       : listPageTags(query || projection || !ownsRoute(route) ? {} : route);
-  let result: ProductPage;
-  try {
-    result = await withTimeout(
-      fetchProductPage({
-        run: async (query, variables) =>
-          (
-            await cachedQuery({
-              query,
-              variables,
-              projection,
-              pageTags,
-              storeWhen: listStorePolicy(variables)
-            })
-          ).data,
-        locale: currentLocale,
-        filters,
-        page,
-        pageSize,
-        query,
-        split: listSplit(route.category, sort),
-        sort,
-        mixBrands: !query && mixesBrands(route.category, sort, filters),
-        leadCheapest: leadsCheapest(route.category, sort)
-      }),
-      timeoutMs ?? budget.timeoutMs,
-      "Strapi product listing timed out"
-    );
-    if (!result.pagination || !Array.isArray(result.products)) {
+  const readPage = async (
+    signal?: AbortSignal,
+    fresh = false
+  ): Promise<ProductPage> => {
+    let stale = false;
+    const result = await fetchProductPage({
+      run: async (query, variables) => {
+        const answer = await cachedQuery({
+          query,
+          variables,
+          projection,
+          pageTags,
+          fresh,
+          waitForState: fresh,
+          waitForLoad: fresh,
+          ...(signal && { signal }),
+          storeWhen: listStorePolicy(variables)
+        });
+        if (answer.stale) stale = true;
+        return answer.data;
+      },
+      locale: currentLocale,
+      filters,
+      page,
+      pageSize,
+      query,
+      split: listSplit(route.category, sort),
+      sort,
+      mixBrands: !query && mixesBrands(route.category, sort, filters),
+      leadCheapest: leadsCheapest(route.category, sort)
+    });
+    if (
+      !Array.isArray(result.products) ||
+      !Number.isInteger(result.pagination?.pageCount) ||
+      result.pagination.pageCount < 0
+    ) {
       throw new Error("Strapi returned an incomplete product listing");
     }
+    if (page > 1 && page > result.pagination.pageCount) {
+      if (!fresh && requireBounds) return readPage(signal, true);
+      if (stale) throw new Error("Strapi could not confirm the last page");
+    }
+    return result;
+  };
+  let result: ProductPage;
+  try {
+    const message = "Strapi product listing timed out";
+    result = requireBounds
+      ? await withReadDeadline(readPage, budget.timeoutMs, message)
+      : await withTimeout(readPage(), timeoutMs ?? budget.timeoutMs, message);
   } catch (error) {
     // A Strapi without the landing's field rejects its filter: nothing matches.
-    if (!route.landing || !isRejectedQuery(error)) {
+    if (page > 1 || !route.landing || !isRejectedQuery(error)) {
       if (timeoutMs !== undefined || budget.clientFallback) {
         markCatalogDegraded();
         return null;
@@ -196,12 +217,9 @@ export const getInitialProductList = async ({
       pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
-  const { pageCount } = result.pagination;
-  if (page > 1 && page > pageCount) {
-    if (!path) notFound();
-    permanentRedirect(
-      lastPageHref(currentLocale, path, searchParams, pageCount)
-    );
+  if (page > 1 && page > result.pagination.pageCount) {
+    if (timeoutMs !== undefined) return null;
+    notFound();
   }
   if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {

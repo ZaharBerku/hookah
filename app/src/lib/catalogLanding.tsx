@@ -46,6 +46,7 @@ import {
   withDeliveryFacts
 } from "@/utils/catalog/cityDelivery";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
+import { parseListPage } from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import {
@@ -124,8 +125,7 @@ async function listingContent(
     getInitialProductList({
       locale,
       searchParams,
-      ...listing,
-      path: landingPath(landing)
+      ...listing
     }),
     listingFilter({
       locale,
@@ -282,6 +282,7 @@ export async function catalogLandingPage(
   const found = await loadLanding(locale, sectionKey, slug);
   if (!found) notFound();
   const { landing, entry, breadcrumbSegments } = found;
+  if (landing.selection && parseListPage(searchParams?.page) > 1) notFound();
   const laterPage = !landing.selection && isLaterListPage(searchParams);
   const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
 
@@ -323,10 +324,12 @@ const selectionRobots = async (
   locale: "uk" | "ru",
   landing: Landing["landing"],
   searchParams: ListSearchParams
-) =>
-  (await getLandingSelection(locale, landing, searchParams)).length
+) => {
+  if (parseListPage(searchParams?.page) > 1) return;
+  return (await getLandingSelection(locale, landing, searchParams)).length
     ? undefined
     : { index: false, follow: true };
+};
 
 export async function catalogLandingMetadata(
   sectionKey: LandingSectionKey,

@@ -105,6 +105,13 @@ interface OrderEntry {
   brand: string;
 }
 
+const listingTotal = (total: number) => {
+  if (!Number.isInteger(total) || total < 0) {
+    throw new Error("Strapi returned an incomplete product listing");
+  }
+  return total;
+};
+
 const fetchHeadOrder = async (
   run: RunQuery,
   locale: string,
@@ -123,8 +130,8 @@ const fetchHeadOrder = async (
       start: entries.length,
       limit: PRODUCTS_ORDER_LIMIT
     });
-    headTotal = products.meta.pagination.total;
-    tailTotal = counted.meta.pagination.total;
+    headTotal = listingTotal(products.meta.pagination.total);
+    tailTotal = listingTotal(counted.meta.pagination.total);
     const before = entries.length;
     for (const { attributes } of products.data) {
       if (seen.has(attributes.compositeId)) continue;
@@ -138,6 +145,7 @@ const fetchHeadOrder = async (
   }
   return {
     order: roundRobinByBrand(entries, ({ brand }) => brand),
+    headTotal,
     tailTotal
   };
 };
@@ -170,8 +178,8 @@ const fetchSortedHead = async (
   return {
     headProducts: products.data,
     headCount: products.data.length,
-    headTotal: products.meta.pagination.total,
-    tailTotal: counted.meta.pagination.total
+    headTotal: listingTotal(products.meta.pagination.total),
+    tailTotal: listingTotal(counted.meta.pagination.total)
   };
 };
 
@@ -186,7 +194,19 @@ const fetchMixedHead = async (
   pageSize: number,
   fetchTail: FetchTail
 ): Promise<HeadSlice & { tailProducts: unknown[] }> => {
-  const { order, tailTotal } = await fetchHeadOrder(run, locale, head, tail);
+  const { order, headTotal, tailTotal } = await fetchHeadOrder(
+    run,
+    locale,
+    head,
+    tail
+  );
+  if (
+    start > 0 &&
+    start >= order.length + tailTotal &&
+    start < headTotal + tailTotal
+  ) {
+    throw new Error("Strapi returned an incomplete product listing");
+  }
   const ids = order
     .slice(start, start + pageSize)
     .map(({ compositeId }) => compositeId);
@@ -253,7 +273,15 @@ const fetchCheapestLed = async (
   const lead = cheapest.data[0];
   const leadId = lead?.attributes?.compositeId;
   if (!leadId) return null;
-  const total = counted.meta.pagination.total;
+  const total = listingTotal(counted.meta.pagination.total);
+  const pagination = {
+    page,
+    pageSize,
+    pageCount: Math.ceil(total / pageSize),
+    total
+  };
+  if (page > 1 && page > pagination.pageCount)
+    return { products: [], pagination };
   const rest = { and: [filters, { not: { compositeId: { eq: leadId } } }] };
   const { products } = await run(GET_PRODUCTS_RANGE_QUERY, {
     locale,
@@ -264,12 +292,7 @@ const fetchCheapestLed = async (
   });
   return {
     products: page === 1 ? [lead, ...products.data] : products.data,
-    pagination: {
-      page,
-      pageSize,
-      pageCount: Math.ceil(total / pageSize),
-      total
-    }
+    pagination
   };
 };
 

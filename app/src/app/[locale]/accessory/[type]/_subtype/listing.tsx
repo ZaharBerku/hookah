@@ -80,8 +80,7 @@ export async function subtypeListingPage(
       searchParams,
       category: Category.ACCESSORY,
       type,
-      subtype,
-      path: `accessory/${type}/${subtype}`
+      subtype
     }),
     listingFilter({
       locale,

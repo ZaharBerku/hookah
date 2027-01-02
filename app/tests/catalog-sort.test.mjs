@@ -172,6 +172,61 @@ test("a listing with nothing in stock keeps the default order", async () => {
   );
 });
 
+test("a cheapest lead bounds the last page before reading the remaining range", async () => {
+  for (const [total, page] of [
+    [48, 2],
+    [49, 3],
+    [49, 999]
+  ]) {
+    const calls = [];
+    const result = await fetchProductPage({
+      run: cheapestLedRun(calls, total),
+      locale: "ru",
+      filters: {},
+      page,
+      pageSize: 48,
+      leadCheapest: true
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(result.products, []);
+    assert.deepEqual(result.pagination, {
+      page,
+      pageSize: 48,
+      pageCount: total === 48 ? 1 : 2,
+      total
+    });
+  }
+});
+
+test("invalid raw range totals cannot establish pagination bounds", async () => {
+  const page = { locale: "uk", filters: {}, page: 2, pageSize: 48 };
+  for (const total of [null, -1, 2.5, "49"]) {
+    await assert.rejects(
+      fetchProductPage({
+        ...page,
+        leadCheapest: true,
+        run: cheapestLedRun([], total)
+      }),
+      /incomplete product listing/
+    );
+    for (const mixBrands of [false, true]) {
+      for (const key of ["products", "counted"]) {
+        const data = structuredClone(emptyRange);
+        data[key].meta.pagination.total = total;
+        await assert.rejects(
+          fetchProductPage({
+            ...page,
+            split: listSplit("hookah"),
+            mixBrands,
+            run: async () => data
+          }),
+          /incomplete product listing/
+        );
+      }
+    }
+  }
+});
+
 test("the list key changes only for a non-default order", () => {
   assert.equal(listKey("uk", {}), listKey("uk", {}, "recommended"));
   assert.notEqual(listKey("uk", {}), listKey("uk", {}, "cheap"));

@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { redirectOf } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { print } = appRequire("graphql");
@@ -421,8 +420,7 @@ const loadRoute = (slug, answer = strapi(), calls = []) =>
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      },
-      permanentRedirect: appRequire("next/navigation").permanentRedirect
+      }
     },
     "@/lib/server": {
       cachedQuery: async (request) => {
@@ -711,8 +709,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a hookah landing page past the last one redirects to the clean landing in ${locale}`, async () => {
-    const path = `/${locale}/hookah/nerzhaviyucha-stal`;
+  test(`a hookah landing page past the end is not found in ${locale}`, async () => {
     for (const [total, page] of [
       [30, "5"],
       [0, "2"]
@@ -720,10 +717,7 @@ for (const locale of LOCALES) {
       const route = loadRoute("nerzhaviyucha-stal", strapi({ total }));
       await assert.rejects(
         route.default(request(locale, { page })),
-        (error) => {
-          assert.deepEqual(redirectOf(error), { url: path, status: 308 });
-          return true;
-        }
+        (error) => error === NOT_FOUND
       );
       await route.generateMetadata(request(locale, { page }));
     }

@@ -20,9 +20,12 @@ async function fixture(t, routes) {
   const dir = await mkdtemp(join(tmpdir(), "ur-check-"));
   const requests = [];
   const server = createServer((req, res) => {
-    const url = req.headers["x-fixture-origin"] + req.url;
+    const url = (req.headers["x-fixture-origin"] ?? origin) + req.url;
     requests.push(url);
-    const route = routes[req.url] ?? { status: 404 };
+    const reply = routes[url] ?? routes[req.url];
+    const route = (Array.isArray(reply) ? reply.shift() : reply) ?? {
+      status: 404
+    };
     if (route === "disconnect") return res.destroy();
     const {
       status = 200,
@@ -56,9 +59,10 @@ async function fixture(t, routes) {
     const send = globalThis.fetch;
     globalThis.fetch = (input, options) => {
       const url = new URL(input);
+      if (url.origin === "${origin}") return send(input, options);
+      if (options?.redirect !== "manual") throw new Error("Unsafe public redirect");
       return send("${origin}" + url.pathname + url.search, {
         ...options,
-        redirect: "manual",
         headers: { ...options.headers, "x-fixture-origin": url.origin }
       });
     };
@@ -161,7 +165,7 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
-test("a matching path on a foreign canonical origin fails the target check", async (t) => {
+test("a foreign canonical warns on any page and fails the target check", async (t) => {
   const { run, origin } = await fixture(t, {
     "/": "",
     "/uk": '<a href="/uk/coal">Coal</a>',
@@ -174,6 +178,11 @@ test("a matching path on a foreign canonical origin fails the target check", asy
     { url: origin + "/uk/coal", canonical: "https://foreign.test/uk/coal" }
   ]);
   assert.match(report.targets[0].problems.join(" "), /canonical/);
+  const other = await run("/uk");
+  assert.equal(other.code, 0);
+  assert.deepEqual(other.report.foreignCanonical, report.foreignCanonical);
+  assert.match(other.report.warnings.join(" "), /canonical/i);
+  assert.match(other.stdout, /Warnings.*canonical/is);
 });
 
 test("only followed sources and their own regions and anchors count, independently of sitemap orphans", async (t) => {
@@ -249,7 +258,11 @@ test("limits and unreadable sitemap children cannot pass or fabricate orphans", 
   const partial = await run("/uk", "--outside-limit", "0");
   assert.equal(partial.code, 2);
   assert.equal(partial.report.meta.complete, false);
+  assert.equal(partial.report.meta.baselineComplete, false);
   assert.match(partial.stdout, /outside-limit/);
+  const rejected = await run("/uk", "--baseline", partial.output);
+  assert.equal(rejected.code, 2);
+  assert.match(rejected.stderr, /incomplete.*baseline/i);
   routes["/sitemap.xml"] =
     "<sitemapindex><sitemap><loc>/missing.xml</loc></sitemap></sitemapindex>";
   const missing = await run("/uk");
@@ -272,6 +285,94 @@ test("a partial URL set cannot certify sitemap coverage", async (t) => {
   assert.equal(report.summary.orphans, null);
 });
 
+test("missing www and root sitemap warn on other sites without invalidating the graph", async (t) => {
+  const args = ["https://elsewhere.test/uk", "--targets", "/uk"];
+  const routes = {
+    "/": "",
+    "/uk": "",
+    "http://www.elsewhere.test/": "disconnect",
+    "https://www.elsewhere.test/": "disconnect"
+  };
+  const { run } = await fixture(t, routes);
+  const before = await run(...args);
+  assert.equal(before.code, 0, before.stderr + before.stdout);
+  assert.equal(before.report.meta.complete, false);
+  assert.equal(before.report.meta.baselineComplete, true);
+  assert.equal(before.report.summary.sitemapUrls, null);
+  assert.equal(before.report.summary.orphans, null);
+  assert.match(before.report.warnings.join(" "), /sitemap.*404/i);
+  assert.match(before.report.warnings.join(" "), /entry.*2/i);
+  assert.match(before.stdout, /orphans: unknown/);
+  delete routes["http://www.elsewhere.test/"];
+  delete routes["https://www.elsewhere.test/"];
+  routes["/sitemap.xml"] = sitemap("/uk");
+  const after = await run(...args, "--baseline", before.output);
+  assert.equal(after.code, 0, after.stderr);
+  assert.match(after.stdout, /was 100\.00%/);
+});
+
+test("a local store alias requires a sitemap but the comparison needs only the graph and statuses", async (t) => {
+  const routes = { "/": "", "/uk": "" };
+  const { run } = await fixture(t, routes);
+  const args = ["/uk", "--also-host", "hookahstore.com.ua"];
+  const before = await run(...args);
+  assert.equal(before.code, 2);
+  assert.equal(before.report.meta.complete, false);
+  assert.match(before.stdout, /sitemap\.xml.*404/);
+  routes["/sitemap.xml"] = sitemap("/uk");
+  const after = await run(...args, "--baseline", before.output);
+  assert.equal(after.code, 0, after.stderr);
+  assert.match(after.stdout, /Baseline /);
+});
+
+test("blocked checks stay incomplete and missing crawl or status responses prevent comparison", async (t) => {
+  const start = "https://elsewhere.test/uk";
+  const www = "https://www.elsewhere.test/";
+  const routes = {
+    "/": "",
+    "/uk": '<a href="/uk/cup">Cup</a><a href="/ru">Other</a>',
+    "/uk/cup": "",
+    "/ru": "",
+    "/sitemap.xml": sitemap("/uk", "/uk/cup")
+  };
+  const { run } = await fixture(t, routes);
+  for (const [path, code, comparison] of [
+    ["/uk/cup", 1, 2],
+    ["/ru", 1, 2],
+    ["/sitemap.xml", 2, 0],
+    [www, 2, 0]
+  ]) {
+    const saved = routes[path];
+    routes[path] = { status: 403 };
+    const before = await run(start);
+    routes[path] = saved;
+    assert.equal(before.code, code, path);
+    assert.equal(before.report.meta.complete, false);
+    const after = await run(start, "--baseline", before.output);
+    assert.equal(after.code, comparison, path);
+    if (comparison === 2) assert.match(after.stderr, /incomplete.*baseline/i);
+  }
+});
+
+test("store entry redirects and the sitemap recover from a transient failure", async (t) => {
+  const store = "https://hookahstore.com.ua";
+  const www = "https://www.hookahstore.com.ua/";
+  const redirect = { status: 308, headers: { location: store + "/uk" } };
+  const { run, requests } = await fixture(t, {
+    "/": redirect,
+    [www]: [{ status: 429 }, redirect],
+    "/uk": "",
+    "/sitemap.xml": [{ status: 503 }, sitemap("/uk")]
+  });
+  const { code, report } = await run(store + "/uk");
+  assert.equal(code, 0);
+  assert.equal(report.meta.complete, true);
+  assert.equal(report.summary.sitemapUrls, 1);
+  assert.deepEqual(report.entry.find((e) => e.url === www).hops, [308]);
+  assert.equal(requests.filter((url) => url === www).length, 2);
+  assert.equal(requests.filter((url) => url.endsWith(".xml")).length, 2);
+});
+
 test("public store roots require permanent redirects to HTTPS /uk even when crawling /ru", async (t) => {
   const store = "https://hookahstore.com.ua";
   const routes = {
@@ -280,7 +381,7 @@ test("public store roots require permanent redirects to HTTPS /uk even when craw
     "/ru": "",
     "/sitemap.xml": sitemap("/ru")
   };
-  const { run } = await fixture(t, routes);
+  const { run, requests } = await fixture(t, routes);
   const good = await run(store + "/ru");
   assert.equal(good.code, 0);
   assert.equal(good.report.meta.entryScope, "public");
@@ -294,10 +395,14 @@ test("public store roots require permanent redirects to HTTPS /uk even when craw
   assert.equal((await run(store + "/ru")).code, 1);
   routes["/"] = "";
   assert.equal((await run("https://elsewhere.test/ru")).code, 0);
-  routes["/"] = "disconnect";
+  const www = "https://www.hookahstore.com.ua/";
+  routes["/"] = { status: 308, headers: { location: store + "/uk" } };
+  routes[www] = "disconnect";
+  requests.length = 0;
   const unavailable = await run(store + "/ru");
   assert.equal(unavailable.code, 2);
   assert.equal(unavailable.report.meta.complete, false);
+  assert.equal(requests.filter((url) => url === www).length, 2);
 });
 
 test("invalid baselines, failed writes and unavailable starts exit with a visible run error", async (t) => {
@@ -339,6 +444,12 @@ test("baseline comparison preserves the original file and rejects incomplete or 
     JSON.parse(await readFile(join(dir, before.output), "utf8")),
     before.report
   );
+  const legacy = structuredClone(before.report);
+  legacy.meta = { prefix: "/uk", truncated: false };
+  delete legacy.summary.statusOnlyUrls;
+  delete legacy.summary.statusOnlyChecked;
+  await writeFile(join(dir, "legacy.json"), JSON.stringify(legacy));
+  assert.equal((await run("/uk", "--baseline", "legacy.json")).code, 0);
   const partial = await run("/uk", "--max", "1");
   assert.equal((await run("/uk", "--baseline", partial.output)).code, 2);
   assert.equal(

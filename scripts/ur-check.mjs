@@ -17,7 +17,7 @@ const usage = `Usage: node scripts/ur-check.mjs <start URL> [options]
   --baseline file.json  Compare against an earlier report
   --out ur-report.json  JSON report path
 
-Exit codes: 0 no critical issues, 1 critical issues, 2 incomplete or failed run.`;
+Exit codes: 0 no critical issues, 1 critical issues, 2 required checks incomplete or failed run.`;
 
 function fail(message) {
   console.error(message);
@@ -124,7 +124,8 @@ function readBaseline(path) {
   if (
     data?.meta?.prefix !== PREFIX ||
     data.meta.truncated ||
-    data.meta.complete === false ||
+    (data.meta.baselineComplete ?? data.meta.complete ?? true) !== true ||
+    data.summary?.statusOnlyChecked !== data.summary?.statusOnlyUrls ||
     !counts.every((key) => Number.isInteger(data.summary?.[key]) && data.summary[key] >= 0) ||
     !data.summary.htmlPages ||
     !Array.isArray(data.targets) ||
@@ -535,16 +536,14 @@ if (outsideTop.length < statusOnly.length) {
 }
 const outsideErrors = [...outsideStatus.values()].filter(unavailable);
 if (outsideErrors.length) incomplete.push(`Unavailable status-only URLs: ${outsideErrors.length}`);
+const baselineComplete = !incomplete.length;
 
 const sitemapSet = new Set();
 const sitemapErrors = [];
+let rootSitemapMissing = false;
 async function readSitemap(url, level = 0, redirects = 0) {
   try {
-    const res = await fetch(url, {
-      redirect: "manual",
-      headers: HEADERS,
-      signal: AbortSignal.timeout(TIMEOUT)
-    });
+    const res = await request(url);
     if (res.status !== 200) {
       await res.body?.cancel();
       const loc = res.headers.get("location");
@@ -552,6 +551,7 @@ async function readSitemap(url, level = 0, redirects = 0) {
       if (res.status >= 300 && res.status < 400 && dest && sameSite(dest) && redirects < 7) {
         return readSitemap(dest.href, level, redirects + 1);
       }
+      if (!level && !redirects && (res.status === 404 || res.status === 410)) rootSitemapMissing = true;
       throw new Error("HTTP " + res.status);
     }
     const xml = await res.text();
@@ -586,7 +586,10 @@ const notInSitemap = sitemapComplete
 
 const local = /^(?:localhost|.+\.localhost|127\..+|0\.0\.0\.0|\[::1\])$/.test(start.hostname);
 const bare = start.hostname.replace(/^www\./, "");
-const expectedEntry = bare === "hookahstore.com.ua" ? "https://hookahstore.com.ua/uk" : null;
+const storeHost = "hookahstore.com.ua";
+const store =
+  bare === storeHost || (local && (ALSO_HOSTS.has(storeHost) || ALSO_HOSTS.has("www." + storeHost)));
+const expectedEntry = bare === storeHost ? `https://${storeHost}/uk` : null;
 const entryUrls = local
   ? [start.origin + "/"]
   : [`http://${bare}/`, `https://${bare}/`, `http://www.${bare}/`, `https://www.${bare}/`];
@@ -596,11 +599,7 @@ async function chain(url) {
   let cur = url;
   for (let i = 0; i < 7; i++) {
     try {
-      const res = await fetch(cur, {
-        redirect: "manual",
-        headers: HEADERS,
-        signal: AbortSignal.timeout(TIMEOUT)
-      });
+      const res = await request(cur);
       await res.body?.cancel();
       const loc = res.headers.get("location");
       if (res.status >= 300 && res.status < 400 && loc) {
@@ -622,6 +621,12 @@ const entry = [];
 for (const u of entryUrls) entry.push(await chain(u));
 const entryUnavailable = entry.filter(unavailable);
 if (entryUnavailable.length) incomplete.push(`Unavailable entry URLs: ${entryUnavailable.length}`);
+const requiredComplete =
+  baselineComplete &&
+  (sitemapComplete || (!store && rootSitemapMissing)) &&
+  entryUnavailable.every(
+    (e) => !store && e.error && !e.hops.length && new URL(e.url).hostname !== start.hostname
+  );
 const entryBad = entry.filter(
   (e) =>
     e.hops.some((c) => c !== 301 && c !== 308) ||
@@ -693,7 +698,11 @@ say(
       .join(" · ")
 );
 if (!complete) {
-  say("Incomplete coverage. Treat the results as provisional.");
+  say(
+    requiredComplete
+      ? "Warnings for unavailable optional checks:"
+      : "Incomplete coverage. Treat the results as provisional."
+  );
   listUp(incomplete, (reason) => reason);
 }
 say();
@@ -744,6 +753,7 @@ listUp(
   5
 );
 if (noCanonical.length) warnings.push(`Pages without canonical: ${noCanonical.length}`);
+if (foreignCanonical.length) warnings.push(`Pages with a different canonical: ${foreignCanonical.length}`);
 if (noHreflang.length && noHreflang.length < nodes.length - noindex.length)
   warnings.push(`Pages missing hreflang: ${noHreflang.length}`);
 if (nofollowInternal) warnings.push(`Internal nofollow links: ${nofollowInternal}`);
@@ -823,7 +833,7 @@ if (baseline) {
   say();
 }
 if (critical.length) say(`Critical issues (${critical.length}):`);
-else if (complete) say("No critical issues.");
+else if (requiredComplete) say("No critical issues.");
 critical.forEach((c) => say("  ✗ " + c));
 if (warnings.length) {
   say(`Warnings (${warnings.length}):`);
@@ -837,6 +847,7 @@ const report = {
     pagesCrawled: all.length,
     truncated,
     complete,
+    baselineComplete,
     entryScope,
     expectedEntry,
     options: {
@@ -913,4 +924,4 @@ try {
 } catch (e) {
   fail("Cannot save report: " + e.message);
 }
-process.exitCode = critical.length ? 1 : complete ? 0 : 2;
+process.exitCode = critical.length ? 1 : requiredComplete ? 0 : 2;

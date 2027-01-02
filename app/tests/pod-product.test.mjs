@@ -7,7 +7,8 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 import { reviewsStub } from "./support/reviews-stub.mjs";
 
 const React = appRequire("react");
-const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { renderToReadableStream, renderToStaticMarkup } =
+  appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
 const { print } = appRequire("graphql");
 
@@ -46,7 +47,7 @@ const podProduct = (overrides = {}) => ({
 const translations = ({ locale, namespace }) =>
   createTranslator({ locale, namespace, messages: messagesOf(locale) });
 
-const loadPage = (products, extra = {}) =>
+const loadPage = (products) =>
   createLoader({
     "@/lib/reviews": reviewsStub(),
     "@/lib/server": {
@@ -70,10 +71,7 @@ const loadPage = (products, extra = {}) =>
     },
     "@/componets/molecules": { Head: () => null, Breadcrumb: () => null },
     "@/componets/pages": { AccessoryProductPage: () => null },
-    "@/componets/organisms": {
-      CompatibleParts: () => null,
-      CompanionProducts: () => null
-    },
+    "@/componets/organisms": { ProductLinks: () => null },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
       checkImageFormat: () => "image/png"
@@ -81,8 +79,7 @@ const loadPage = (products, extra = {}) =>
     "next-intl/server": {
       getTranslations: async (options) => translations(options),
       unstable_setRequestLocale: () => {}
-    },
-    ...extra
+    }
   })(resolve(src, "app/[locale]/pod/[type]/[brand]/[podId]/page.tsx"));
 
 const request = (locale, podId = "301-elfx") => ({
@@ -96,19 +93,6 @@ const withBase = (t) => {
     if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
     else process.env.NEXT_PUBLIC_BASE_URL = previous;
   });
-};
-
-const walk = (node, visit) => {
-  if (!node || typeof node !== "object") return;
-  if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
-  visit(node);
-  walk(node.props, visit);
-  walk(node.props?.children, visit);
-};
-const elementsOf = (tree) => {
-  const found = [];
-  walk(tree, (node) => found.push(node));
-  return found;
 };
 
 for (const locale of ["uk", "ru"]) {
@@ -176,25 +160,24 @@ test("a product of another category is not found through the pod route", async (
   });
 });
 
-test("the page offers compatible cartridges and no companion block", async () => {
-  const CompatibleParts = () => null;
-  const CompanionProducts = () => null;
-  const page = loadPage([podProduct()], {
-    "@/componets/organisms": { CompatibleParts, CompanionProducts }
-  });
+test("the page uses the pod route for product links and shows battery specs", async () => {
+  const page = loadPage([podProduct()]);
   const layout = await page.default(request("uk"));
   const body = layout.props.children[2];
   assert.equal(body.props.category, "pod");
-  const types = elementsOf(body.props.compatibleParts).map((n) => n.type);
-  assert.ok(types.includes(CompatibleParts));
-  assert.ok(!types.includes(CompanionProducts));
+  assert.deepEqual(body.props.compatibleParts.props.path, [
+    "pod",
+    "pod-systemy",
+    "elf-bar",
+    "301-elfx"
+  ]);
   assert.equal(
     body.props.data.attributes.details[0].key,
     messagesOf("uk").Pod.Specs.labels.battery
   );
 });
 
-test("colour variants of one pod link to the same cartridge", async () => {
+test("colour variants of one pod link to the same cartridge without companions", async () => {
   const cartridge = {
     name: "Elf Bar ELFX cartridge",
     fit: "Fits ELFX",
@@ -204,7 +187,14 @@ test("colour variants of one pod link to the same cartridge", async () => {
     href: "/uk/pod/kartrydzhi/elf-bar/302-elfx-cartridge"
   };
   const asked = [];
-  const { CompatibleParts } = createLoader({
+  const { ProductLinks } = createLoader({
+    "@/lib/relatedProducts": {
+      loadRelatedGroup: async () => [],
+      selectRelatedProducts: () => []
+    },
+    "@/lib/companionProducts": {
+      loadCompanionProducts: () => assert.fail("unexpected pod companions")
+    },
     "@/lib/compatibleParts": {
       loadCompatibleParts: async (compositeId) => {
         asked.push(compositeId);
@@ -214,14 +204,20 @@ test("colour variants of one pod link to the same cartridge", async () => {
     "next-intl/server": {
       getTranslations: async (options) => translations(options)
     }
-  })(resolve(src, "componets/organisms/CompatibleParts/index.tsx"));
-  const render = async (compositeId) =>
-    renderToStaticMarkup(await CompatibleParts({ compositeId, locale: "uk" }));
+  })(resolve(src, "componets/organisms/ProductLinks/index.tsx"));
+  const render = async (compositeId) => {
+    const slot = React.createElement(ProductLinks, {
+      path: ["pod", "pod-systemy", "elf-bar", compositeId],
+      locale: "uk"
+    });
+    return new Response(await renderToReadableStream(slot)).text();
+  };
   const black = await render("301-elfx-black");
   const white = await render("303-elfx-white");
   assert.deepEqual(asked, ["301-elfx-black", "303-elfx-white"]);
   for (const html of [black, white]) {
     assert.ok(html.includes(`<a href="${cartridge.href}"`));
+    assert.ok(!html.includes("companion-products"));
     assert.ok(!html.includes("<button"));
     assert.ok(!html.includes("грн"));
   }

@@ -35,7 +35,7 @@ const fixture = (category, type) => ({
 
 const load = (file, mocks = {}) => {
   const filename = resolve(src, file);
-  const module = { exports: {} };
+  const loaded = { exports: {} };
   const localRequire = (specifier) => {
     if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
     const layer = specifier.match(/^(@\/componets\/[^/]+)\//)?.[1];
@@ -61,8 +61,8 @@ const load = (file, mocks = {}) => {
   });
   runInThisContext(`(function(require,module,exports){${outputText}\n})`, {
     filename
-  })(localRequire, module, module.exports);
-  return module.exports;
+  })(localRequire, loaded, loaded.exports);
+  return loaded.exports;
 };
 
 const requests = (products) => ({
@@ -99,18 +99,12 @@ const loadProduct = (category, products) =>
     {
       "@/lib/server": requests(products),
       "@/lib/reviews": reviewsStub(),
-      "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
-      "@/componets/organisms/CompanionProducts": {
-        CompanionProducts: () => null
-      },
+      "@/componets/organisms/ProductLinks": { ProductLinks: () => null },
       "@/componets/organisms/JointFit": {
         JointFit: () => null,
         JointFitNote: () => null
       },
       "@/lib/jointFit": { loadJointSource: async () => null },
-      "@/lib/compatibleParts": {
-        loadCompatibleParts: async () => [{ compositeId: "9-ring" }]
-      },
       "@/lib/catalogProducts": { loadTobaccoBrandProducts: async () => [] },
       "@/componets/pages": {
         HookahProductPage: () => null,
@@ -367,21 +361,21 @@ test("product pages render without a preview image or gallery", async () => {
       const layout = await page.default(args(category, locale));
       const { structuredData } = layout.props.children[0].props;
       const slot = layout.props.children[2].props.compatibleParts;
-      const ids = { compositeId: product.attributes.compositeId, locale };
-      if (category === "tobacco") {
-        assert.deepEqual(slot.props, ids);
-      } else {
-        const children = [...slot.props.children];
-        if (category === "bong") {
-          const { source, ...joint } = children.shift().props;
-          assert.deepEqual(joint, ids);
-          assert.equal(await source, null);
-        }
-        const [parts, companions] = children;
-        assert.deepEqual(parts.props, ids);
-        const { exclude, ...rest } = companions.props;
-        assert.deepEqual(rest, ids);
-        assert.deepEqual(await exclude, ["9-ring"]);
+      const links = category === "bong" ? slot.props.children[1] : slot;
+      assert.equal(links.props.locale, locale);
+      assert.deepEqual(links.props.path, [
+        category,
+        ...(type ? [type] : []),
+        "test-brand",
+        product.attributes.compositeId
+      ]);
+      if (category === "bong") {
+        const { source, ...joint } = slot.props.children[0].props;
+        assert.deepEqual(joint, {
+          compositeId: product.attributes.compositeId,
+          locale
+        });
+        assert.equal(await source, null);
       }
       assert.equal(structuredData.image, undefined);
       assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);

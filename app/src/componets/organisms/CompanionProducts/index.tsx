@@ -1,26 +1,20 @@
 import { CompatiblePartList } from "@/componets/organisms/CompatibleParts/CompatiblePartList";
 import { getTranslations } from "next-intl/server";
 
-import { loadCompanionProducts } from "@/lib/companionProducts";
-import { selectCompanions } from "@/lib/companionSelection";
+import type { Companion } from "@/lib/companionProducts";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 
 interface CompanionProductsProps {
   compositeId: string;
   locale: "uk" | "ru";
-  exclude?: string[] | Promise<string[]>;
+  companions: Companion[];
 }
 
 export async function CompanionProducts({
   compositeId,
   locale,
-  exclude = []
+  companions
 }: CompanionProductsProps) {
-  const [loaded, excluded] = await Promise.all([
-    loadCompanionProducts(compositeId, locale, { onPage: true }),
-    exclude
-  ]);
-  const companions = selectCompanions(loaded, excluded);
   if (!companions.length) return null;
   const t = await getTranslations({ locale });
   return (

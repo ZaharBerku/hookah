@@ -1,6 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
-import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
+import { ProductLinks } from "@/componets/organisms/ProductLinks";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_POD_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/podProduct";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -101,9 +101,7 @@ export default async function PodProduct(props: {
         ])}
       />
       <AccessoryProductPage
-        compatibleParts={
-          <CompatibleParts compositeId={product.compositeId} locale={locale} />
-        }
+        compatibleParts={<ProductLinks path={path} locale={locale} />}
         loading={loading}
         data={withReviews(
           withDescriptionHtml({ ...entry, attributes: product }, locale),

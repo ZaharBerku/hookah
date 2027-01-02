@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -51,18 +52,6 @@ const SectionArticles = () => null;
 const ProductsPage = () => null;
 const BrandPage = () => null;
 
-const priceAnswer = (price) => async () => ({
-  data: {
-    cheapest: { data: [{ attributes: { price, discount: 0 } }] },
-    discounted: { data: [] },
-    priciest: { data: [{ attributes: { price: price * 100, discount: 0 } }] },
-    priciestDiscounted: { data: [] },
-    brands: {
-      data: [{ attributes: { name: "Swipe", logo: { data: null } } }]
-    }
-  }
-});
-
 const loadPage = (path, price = 100, extraStubs = {}, calls = []) =>
   createLoader({
     ...extraStubs,
@@ -80,10 +69,17 @@ const loadPage = (path, price = 100, extraStubs = {}, calls = []) =>
       getInitialProductList: async () => null
     },
     "@/lib/server": {
-      cachedQuery: async (options) => {
+      ...priceServer((options) => {
         calls.push(options);
-        return priceAnswer(price)();
-      },
+        return priceData(price, price * 100);
+      }),
+      cachedQuery: async () => ({
+        data: {
+          brands: {
+            data: [{ attributes: { name: "Swipe", logo: { data: null } } }]
+          }
+        }
+      }),
       getCachedQuery: async () => ({
         loading: false,
         data: {
@@ -245,13 +241,16 @@ for (const locale of LOCALES) {
       assert.ok(description.length <= 160, `${key}: ${description}`);
       assert.ok(description.includes(NOVA_POSHTA[locale]), key);
       const priceRead = calls.find(
-        ({ variables }) => variables?.filters?.price
+        ({ variables }) => variables?.undiscountedFilters?.price
       );
-      assert.deepEqual(
-        priceRead.variables.filters.type,
-        params.type ? { slugType: { eq: params.type } } : undefined,
-        key
-      );
+      const { undiscountedFilters, discountedFilters } = priceRead.variables;
+      for (const filters of [undiscountedFilters, discountedFilters]) {
+        assert.deepEqual(
+          filters.type,
+          params.type ? { slugType: { eq: params.type } } : undefined,
+          key
+        );
+      }
       texts[key] = { title, description };
     }
     assert.match(texts.bonhy.description, /^Купи(ти|ть) бонг /);

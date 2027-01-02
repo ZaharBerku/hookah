@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const BASE = "https://hookahstore.com.ua";
@@ -74,8 +75,7 @@ const brandAnswer = {
       }
     },
     counted: { meta: { pagination: { total: 0 } } },
-    cheapest: { data: [{ attributes: { price: 900, discount: 0 } }] },
-    discounted: { data: [] }
+    ...priceData(900)
   }
 };
 
@@ -92,6 +92,7 @@ const loadRoute = (route, answer = brandAnswer) =>
       getMessages: async ({ locale }) => messages[locale]
     },
     "@/lib/server": {
+      ...priceServer(() => answer.data),
       cachedQuery: async () => answer,
       getCachedQuery: async () => ({ data: {} })
     }

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -75,10 +76,7 @@ const strapi =
         products: connection(0),
         counted: connection(total)
       }),
-      GetCategoryMinPrice: () => ({
-        cheapest: { data: [] },
-        discounted: { data: [] }
-      }),
+      GetCategoryMinPrice: () => priceData(),
       GetBrandsBySlugType: () => ({ brands: { data: brands } }),
       GetBrandBySlug: () => ({
         brands: {
@@ -153,6 +151,7 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
       }
     },
     "@/lib/server": {
+      ...priceServer(async (request) => (await cachedQuery(request)).data),
       cachedQuery,
       getCachedQuery: ({ params, query, variables }) =>
         cachedQuery({

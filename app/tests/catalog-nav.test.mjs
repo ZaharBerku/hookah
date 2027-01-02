@@ -222,6 +222,7 @@ for (const locale of LOCALES) {
       ["coal", "kokosove"],
       ["bong", "bonhy"],
       ["pod", "kartrydzhi"],
+      ["pod", "pod-systemy"],
       ["hookah", "karma"]
     ]) {
       const row = anchors(
@@ -234,6 +235,9 @@ for (const locale of LOCALES) {
         row[0].text,
         messages[locale].Nav.catalog.siblingAll[category]
       );
+      if (category === "pod") {
+        assert.match(row[0].text, /под-систем[иы].*картридж[іи]/iu);
+      }
       assert.equal(row.filter(({ current: on }) => on).length, 1, category);
     }
     assert.equal(

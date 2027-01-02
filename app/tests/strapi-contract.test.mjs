@@ -1,7 +1,9 @@
 import { parse, print } from "graphql";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { load, src } from "./helpers/load-ts.mjs";
 import {
   compareShapes,
   compareValues,
@@ -14,6 +16,9 @@ import {
   discoverVariables,
   fetchAllRows
 } from "./strapi-contract/discover.mjs";
+import { priceQuery } from "./support/category-prices.mjs";
+
+const schema = load(resolve(src, "query/schema.ts"));
 
 const document = parse(`
   fragment ProductAttributes on Product {
@@ -271,4 +276,43 @@ test("discovery exercises the bong variants and totals operations", async () => 
   );
   const [first] = cases.BONG_TOTALS_QUERY;
   assert.deepEqual(first.t0.category, { name: { eq: "bong" } });
+});
+
+test("price discovery covers separate regular and sale categories and a populated mixed query", async () => {
+  const products = ["coal", "tobacco"].map((category, index) => ({
+    attributes: {
+      ...catalogProduct(category, String(index + 1)).attributes,
+      price: 100,
+      numberOf: 2,
+      discount: index ? 10 : 0
+    }
+  }));
+  const cases = await discoverVariables(catalogServer(products));
+  const rows = products.map(({ attributes }) => ({
+    ...attributes,
+    category: attributes.category.data.attributes
+  }));
+  const first = cases.GET_CATEGORY_MIN_PRICE_QUERY;
+  for (const category of ["coal", "tobacco"]) {
+    assert.ok(
+      first.some(
+        ({ discountedFilters, undiscountedFilters }) =>
+          discountedFilters.category?.name.eq === category &&
+          undiscountedFilters.category?.name.eq === category
+      )
+    );
+  }
+  for (const name of [
+    "GET_CATEGORY_MIN_PRICE_QUERY",
+    "GET_CATEGORY_DISCOUNTED_PRICES_QUERY"
+  ]) {
+    const query = schema[name];
+    assert.ok(
+      cases[name].some(
+        (variables) =>
+          emptyRoots(query, priceQuery(rows, query, variables)).length === 0
+      ),
+      name
+    );
+  }
 });

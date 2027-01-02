@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { getOperationAST, valueFromASTUntyped } = appRequire("graphql");
@@ -199,14 +200,7 @@ test("product JSON-LD offers a pod at its discounted price", () => {
 
 test("the hub from-price includes a pod discount", async () => {
   const { getCategoryMinPrice } = createLoader({
-    "@/lib/server": {
-      cachedQuery: async () => ({
-        data: {
-          cheapest: { data: [{ attributes: { price: 1000, discount: 0 } }] },
-          discounted: { data: [{ attributes: { price: 1200, discount: 50 } }] }
-        }
-      })
-    }
+    "@/lib/server": priceServer(() => priceData(1000, 1000, [[1200, 50]]))
   })(resolve(src, "lib/categoryPrice.ts"));
   assert.equal(await getCategoryMinPrice("pod"), 600);
   assert.equal(await getCategoryMinPrice("hookah"), 600);

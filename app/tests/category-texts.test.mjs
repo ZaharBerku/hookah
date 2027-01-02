@@ -10,6 +10,7 @@ import {
   adviseFacts,
   adviseUnless
 } from "./support/advisories.mjs";
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -456,14 +457,7 @@ const loadTypePage = (path) =>
       getInitialProductList: async () => null
     },
     "@/lib/server": {
-      cachedQuery: async () => ({
-        data: {
-          cheapest: { data: [{ attributes: { price: 160, discount: 0 } }] },
-          discounted: { data: [] },
-          priciest: { data: [{ attributes: { price: 6820, discount: 0 } }] },
-          priciestDiscounted: { data: [] }
-        }
-      }),
+      ...priceServer(() => priceData(160, 6820)),
       getCachedQuery: async () => ({
         loading: false,
         data: { brands: { data: [] } }

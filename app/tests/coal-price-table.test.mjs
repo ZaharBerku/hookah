@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -127,6 +128,10 @@ const loadCoalRoute = (file, requests, { price = 50 } = {}) =>
       }
     },
     "@/lib/server": {
+      ...priceServer(({ variables }) => {
+        requests.push(variables);
+        return priceData(price);
+      }),
       cachedQuery: async ({ variables = {} }) => {
         requests.push(variables);
         const popular =
@@ -139,11 +144,7 @@ const loadCoalRoute = (file, requests, { price = 50 } = {}) =>
             ),
             counted: connection([], 0),
             types: { data: [] },
-            brands: { data: [] },
-            cheapest: { data: price ? [{ attributes: { price } }] : [] },
-            discounted: { data: [] },
-            priciest: { data: [] },
-            priciestDiscounted: { data: [] }
+            brands: { data: [] }
           }
         };
       },

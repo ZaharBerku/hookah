@@ -357,27 +357,23 @@ export const discoverVariables = async (run) => {
     );
   });
 
-  const minPriceCases = categories
-    .filter((category) =>
-      byCategory("uk", category).some((p) => inStock(p) && p.discount >= 1)
-    )
-    .map((category) => {
-      const split = listSplit(category);
-      const filters = {
-        category: { name: { eq: category } },
-        numberOf: { gt: 0 },
-        price: { gt: 0 },
-        ...(split ? { not: split } : {})
-      };
-      return {
-        filters,
-        discountedFilters: { ...filters, discount: { gte: 1 } },
-        undiscountedFilters: {
-          ...filters,
-          or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
-        }
-      };
-    });
+  const minPriceCases = [...categories, undefined].map((category) => {
+    const split = listSplit(category);
+    const filters = {
+      ...(category ? { category: { name: { eq: category } } } : {}),
+      numberOf: { gt: 0 },
+      price: { gte: 1 },
+      ...(split ? { not: split } : {})
+    };
+    return {
+      page: 1,
+      discountedFilters: { ...filters, discount: { gte: 1 } },
+      undiscountedFilters: {
+        ...filters,
+        or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
+      }
+    };
+  });
 
   const sitemapPages = (total) =>
     Array.from(
@@ -463,6 +459,9 @@ export const discoverVariables = async (run) => {
     GET_PRODUCTS_RANGE_QUERY: rangeCases,
     GET_PRODUCTS_ORDER_QUERY: orderCases,
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
+    GET_CATEGORY_DISCOUNTED_PRICES_QUERY: minPriceCases.map(
+      ({ discountedFilters, page }) => ({ discountedFilters, page })
+    ),
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),
     CHANGE_LIKES_MUTATION: liked

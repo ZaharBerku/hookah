@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { priceData, priceServer } from "./support/category-prices.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -52,19 +53,12 @@ const strapi =
     ).name.value;
     const answers = {
       GetProductsQuery: () => ({ products: connection(total) }),
-      GetCategoryMinPrice: () => {
-        const [min, max] =
-          prices[variables.filters.type?.slugType?.eq ?? "hub"] ?? [];
-        return {
-          cheapest: {
-            data: min ? [{ attributes: { price: min, discount: 0 } }] : []
-          },
-          priciest: {
-            data: max ? [{ attributes: { price: max, discount: 0 } }] : []
-          },
-          discounted: { data: [] }
-        };
-      },
+      GetCategoryMinPrice: () =>
+        priceData(
+          ...(prices[
+            variables.undiscountedFilters.type?.slugType?.eq ?? "hub"
+          ] ?? [])
+        ),
       GetBrandsBySlugType: () => ({ brands: { data: brands } }),
       GetBrandBySlug: () => ({
         brands: {
@@ -113,6 +107,7 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
       }
     },
     "@/lib/server": {
+      ...priceServer(async (request) => (await cachedQuery(request)).data),
       cachedQuery,
       getCachedQuery: ({ params, query, variables }) =>
         cachedQuery({
@@ -223,10 +218,14 @@ for (const locale of LOCALES) {
           query.definitions[0].name?.value === "GetCategoryMinPrice"
       );
       assert.equal(priceCalls.length, 1);
-      const { filters } = priceCalls[0].variables;
-      assert.equal(filters.category.name.eq, "pod");
-      assert.equal(filters.type?.slugType.eq, params.type);
-      assert.deepEqual(filters.numberOf, { gt: 0 });
+      const { undiscountedFilters, discountedFilters } =
+        priceCalls[0].variables;
+      for (const filters of [undiscountedFilters, discountedFilters]) {
+        assert.equal(filters.category.name.eq, "pod");
+        assert.equal(filters.type?.slugType.eq, params.type);
+        assert.deepEqual(filters.numberOf, { gt: 0 });
+        assert.deepEqual(filters.price, { gte: 1 });
+      }
       const empty = await loadRoute(path).default(request(locale, params));
       const fallback = find(empty, ProductsPage).props.intro;
       assert.ok(fallback && intro.includes(fallback), key);

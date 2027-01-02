@@ -522,3 +522,20 @@ test("an order chunk of only repeated rows ends the order read", async () => {
   const seen = names(products);
   assert.equal(new Set(seen).size, seen.length);
 });
+
+test("a stalled order read cannot turn a later page into an overrun", async () => {
+  const strapi = fakeStrapi(many("hornet", 49), { maxLimit: 48 });
+  await assert.rejects(
+    fetchProductPage({
+      run: (query, variables) => strapi.run(query, { ...variables, start: 0 }),
+      locale: "uk",
+      filters: plainFilters,
+      page: 2,
+      pageSize: PAGE_SIZE,
+      split: listSplit("hookah"),
+      mixBrands: true
+    }),
+    /incomplete product listing/
+  );
+  assert.equal(strapi.calls.length, 2);
+});

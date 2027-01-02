@@ -11,6 +11,7 @@ import {
   catalogKeyPrefix,
   catalogNow,
   currentCatalogState,
+  samePublication,
   snapshotOf
 } from "@/lib/catalogState";
 import {
@@ -35,6 +36,10 @@ export type CatalogReadOptions<T> = {
   slots?: string[][];
   // Checks the publication state with the CMS first, as a page render does.
   fresh?: boolean;
+  // A fresh dynamic read can wait for the full state check even on a warm worker.
+  waitForState?: boolean;
+  // A caller verifying a negative result can join the pending refresh until its own deadline.
+  waitForLoad?: boolean;
   // Off: a dynamic read answers from an old remembered state without waiting for the CMS.
   idleCheck?: boolean;
   // Answers only from stored data and never loads from the CMS; a miss throws CatalogStoredMissError.
@@ -910,17 +915,34 @@ const slotFor = (found: (Entry | undefined)[], id?: string) => {
 };
 
 /** An answer, whether it reflects the latest publication the reader knows of, and whether the CMS confirmed that state. */
-export type CatalogReadResult<T> = {
+export type CatalogReadResult<T> = CurrentState & {
   value: T;
   current: boolean;
-  confirmed: boolean;
+};
+
+// An in-render state can predate the last read used to decide a permanent redirect.
+export const confirmCatalogPublication = async (
+  expected: CatalogState,
+  signal?: AbortSignal
+) => {
+  const { state, confirmed } = await currentCatalogState(
+    cacheOf(renderStore()),
+    {
+      authoritative: true,
+      notBefore: Date.now(),
+      requireSource: true,
+      signal
+    }
+  );
+  signal?.throwIfAborted();
+  return confirmed && samePublication(expected, state);
 };
 
 /** Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. */
 export async function catalogReadResult<T>(
   options: CatalogReadOptions<T>
 ): Promise<CatalogReadResult<T>> {
-  const { value, current, confirmed, scopes, latest, at, tag } =
+  const { value, current, state, confirmed, scopes, latest, at, tag } =
     await readCatalog(options);
   addPageTags(shownProductTags(options.pageTags ?? [], value));
   const store = renderStore();
@@ -940,7 +962,7 @@ export async function catalogReadResult<T>(
     });
     renderReads.set(store, reads);
   }
-  return { value, current, confirmed };
+  return { value, current, state, confirmed };
 }
 
 export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
@@ -960,7 +982,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     cache,
     {
       authoritative: !options.storedOnly && (isr || Boolean(options.fresh)),
-      brief: !isr,
+      brief: !isr && !options.waitForState,
       idleCheck: options.idleCheck,
       offline: options.storedOnly
     },
@@ -987,6 +1009,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const answer = (value: T, current: boolean) => ({
     value,
     current,
+    state,
     confirmed,
     scopes,
     latest,
@@ -1057,7 +1080,9 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   }
   const load = startLoad(hashed, options, context);
   try {
-    if (!fallback) return answer((await join(load, signal)).value as T, true);
+    if (!fallback || options.waitForLoad) {
+      return answer((await join(load, signal)).value as T, true);
+    }
     // A reader that leaves does not stop the load: the next reader needs its answer.
     detach(load);
     const settled = await settleWithin(

@@ -159,7 +159,7 @@ test("HEAD on a listing with any query is answered before the cached copy is cho
 
 test("a city selection still moves its list parameters away and keeps the rest", async () => {
   const response = await middleware(
-    request("/uk/hookah/kyiv?utm_source=x&page=2")
+    request("/uk/hookah/kyiv?utm_source=x&page=2&page=1&sort=cheap")
   );
   assert.equal(response.status, 308);
   assert.equal(
@@ -167,6 +167,45 @@ test("a city selection still moves its list parameters away and keeps the rest",
     `${ORIGIN}/uk/hookah/kyiv?utm_source=x`
   );
   await cached("/uk/hookah/kyiv?utm_source=x");
+});
+
+test("only exact localized promo HEAD requests bypass the page render", async () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const promo of ["top-products", "new-products", "discount-products"]) {
+      const path = `/${locale}/${promo}`;
+      for (const url of [path, path + "?page=999"]) {
+        const response = await middleware(request(url, { method: "HEAD" }));
+        assert.equal(response.status, 200, url);
+        assert.equal(response.body, null, url);
+        assert.equal(response.headers.get("x-middleware-rewrite"), null, url);
+        assert.match(response.headers.get("cache-control"), /must-revalidate/);
+        await rendered(url);
+      }
+      await rendered(path + "/other", { method: "HEAD" });
+    }
+  }
+});
+
+test("overruns reach the selection page without a redirect or a cached first page", async () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "hookah/kyiv",
+      "tobacco/swipe/lviv",
+      "hookah/kalyany-dlia-domu"
+    ]) {
+      for (const query of [
+        "page=2",
+        "page=1&page=3&sort=cheap",
+        "page=10000"
+      ]) {
+        const url = `/${locale}/${path}?${query}`;
+        await rendered(url);
+        await rendered(url, {
+          headers: { rsc: "1", "sec-fetch-dest": "empty" }
+        });
+      }
+    }
+  }
 });
 
 // What the middleware and the page see differs from the address: Next renames

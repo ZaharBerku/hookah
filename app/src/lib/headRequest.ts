@@ -4,6 +4,7 @@ import { cachedListingPathname } from "@/lib/cachedListing";
 import { parseProductUrl } from "@/utils/seo/productRoute";
 
 export const isCatalogPagePath = (pathname: string) =>
+  /^\/(uk|ru)\/(top|new|discount)-products$/.test(pathname) ||
   Boolean(parseProductUrl(pathname) || cachedListingPathname(pathname));
 
 export const headResponse = (status: 200 | 404) =>

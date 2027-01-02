@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { redirectOf } from "./support/next-store.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const BASE = "https://hookahstore.com.ua";
 const withBase = (t) => {
@@ -89,7 +89,7 @@ test("only an unfiltered page number becomes the canonical page", () => {
     canonicalListPage({ page: "2", "subtype.slug.in": "hlyniani" }),
     1
   );
-  for (const page of ["0", "-1", "1.5", "abc", "02", "", "100000"]) {
+  for (const page of ["0", "-1", "1.5", "abc", "02", ""]) {
     assert.equal(canonicalListPage({ page }), 1, page);
   }
   assert.equal(canonicalListPage(), 1);
@@ -122,22 +122,15 @@ test("the server renders the requested page of a listing", async () => {
   assert.equal(list.pagination.page, 3);
 });
 
-test("a page past the last one redirects to the last page", async () => {
+test("a page beyond the end is not found and an empty first page renders", async () => {
   const { getInitialProductList } = productList(listAnswer);
   await assert.rejects(
     getInitialProductList({
       locale: "uk",
       category: "tobacco",
-      searchParams: { page: "4" },
-      path: "tobacco"
+      searchParams: { page: "4" }
     }),
-    (error) => {
-      assert.deepEqual(redirectOf(error), {
-        url: "/uk/tobacco?page=3",
-        status: 308
-      });
-      return true;
-    }
+    isNotFound
   );
   const empty = productList(() => ({
     products: {

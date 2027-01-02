@@ -9,7 +9,7 @@ import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { PROMO_LIST_FILTER } from "@/utils/catalog/filters";
+import { PROMO_LIST_FILTER, parseListPage } from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
@@ -31,9 +31,9 @@ export default async function TopProducts(props: {
     locale: params.locale,
     searchParams,
     query: GET_TOP_PRODUCTS_QUERY,
-    timeoutMs: CLIENT_LIST_TIMEOUT_MS,
-    defaultFilter: PROMO_LIST_FILTER,
-    path: "top-products"
+    timeoutMs:
+      parseListPage(searchParams.page) > 1 ? undefined : CLIENT_LIST_TIMEOUT_MS,
+    defaultFilter: PROMO_LIST_FILTER
   });
 
   const breadcrumbs = await getBreadcrumbProps(params.locale, [

@@ -10,6 +10,7 @@ import { type DocumentNode, print } from "graphql";
 import {
   type CatalogReadOptions,
   catalogRead,
+  catalogReadResult,
   currentFillRevision,
   productPageTag
 } from "@/lib/catalogRead";
@@ -104,7 +105,14 @@ export const fetchCatalogData = async (
 
 type ReadSettings = Pick<
   CatalogReadOptions<any>,
-  "scopes" | "pageTags" | "signal" | "storeWhen" | "identities"
+  | "scopes"
+  | "pageTags"
+  | "signal"
+  | "storeWhen"
+  | "identities"
+  | "fresh"
+  | "waitForState"
+  | "waitForLoad"
 >;
 
 const hasRows = (data: Record<string, any>) =>
@@ -155,13 +163,17 @@ export const cachedQuery = async ({
   const key = [print(query), JSON.stringify(variables)];
   const id = JSON.stringify(key);
   const slots = projection ? slotsOf(id) : undefined;
-  const data = await catalogRead({
+  const {
+    value: data,
+    current,
+    confirmed
+  } = await catalogReadResult({
     storeWhen: (value) => (hasRows(value) ? "store" : "known"),
     ...settings,
     ...(slots ? { key: slots[0], slots, id } : { key }),
     load: (signal) => fetchCatalogData(query, variables, signal)
   });
-  return { data, loading: false };
+  return { data, loading: false, stale: !current || !confirmed };
 };
 
 // A product read by its URL id: refreshed with that product, stored as missing only once it existed.

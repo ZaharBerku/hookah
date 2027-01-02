@@ -3,6 +3,7 @@ import {
   FILTER_FIELDS,
   type ListFilters,
   type SearchParams,
+  parseListPage,
   searchParamFilters
 } from "./filters";
 
@@ -46,12 +47,13 @@ export const filterLandingPath = (
   return landing ? `/bong/${type}/${landing.slug}` : null;
 };
 
-// The landing address keeps the other parameters but not the page, which counts the filtered list.
+// Later pages need the filtered list's own page count.
 export const filterLandingRedirect = (
   locale: string,
   page: string,
   searchParams: SearchParams = {}
 ) => {
+  if (parseListPage(searchParams.page) > 1) return null;
   const landingPath = filterLandingPath(page, searchParamFilters(searchParams));
   if (!landingPath) return null;
   const query = new URLSearchParams();

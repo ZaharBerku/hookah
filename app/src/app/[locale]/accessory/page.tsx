@@ -56,8 +56,7 @@ export default async function Accessory(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.ACCESSORY,
-      path: "accessory"
+      category: Category.ACCESSORY
     }),
     listingFilter({
       locale: getLocale(params),

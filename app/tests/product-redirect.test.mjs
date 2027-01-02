@@ -199,6 +199,7 @@ const { GET_PRODUCT_ROUTE_QUERY } = createLoader({})(
   join(src, "query/productRoute.ts")
 );
 
+const RETIRED = "621-kalyan-karma-3-0-clear-walnut";
 const LEGACY = ["hookah", "ember", "808"];
 const routeOf = (compositeId, number, path) => ({ compositeId, number, path });
 const COLA = routeOf("443-cola", 443, TOBACCO);
@@ -236,6 +237,7 @@ const setUpRoute = ({ answer } = {}) => {
   const hooks = {};
   const route = createLoader({
     "@/lib/catalogState": {
+      ...createLoader({})(join(src, "lib/catalogState.ts")),
       CACHE_ONE_YEAR: 31_536_000,
       catalogKeyPrefix: () => [],
       catalogNow: () => Date.now(),
@@ -245,11 +247,15 @@ const setUpRoute = ({ answer } = {}) => {
       ],
       currentCatalogState: async (_cache, options) => {
         stateCalls.push(options);
-        return { state: state.get(), confirmed: true };
+        return { state: state.get(), confirmed: hooks.confirmed ?? true };
       }
     },
     "@/lib/server": {
       fetchCatalogData: async (query, variables, signal) => {
+        if (query.definitions[0].name?.value === "GetRetiredBrandTotal") {
+          const total = await hooks.brandTotal(variables);
+          return { brand: { meta: { pagination: { total } } } };
+        }
         assert.equal(query, GET_PRODUCT_ROUTE_QUERY);
         assert.ok(signal instanceof AbortSignal);
         calls.push(variables);
@@ -665,7 +671,7 @@ test("a stored-only lookup gives the previous answer as not current while a newe
   assert.equal(world.calls.length, before);
 });
 
-test("the route lookup reads one segment, not a list or the sitemap", () => {
+test("the route lookup uses one segment without stock filters, lists or the sitemap", () => {
   for (const file of ["lib/productRoute.ts", "lib/productRouteSource.ts"]) {
     const source = readFileSync(join(src, file), "utf8");
     assert.doesNotMatch(source, /catalogProducts|SITEMAP|loadCatalog/, file);
@@ -675,7 +681,7 @@ test("the route lookup reads one segment, not a list or the sitemap", () => {
     query,
     /productRoute\(locale: \$locale, compositeId: \$compositeId\)/
   );
-  assert.doesNotMatch(query, /products|filters|pagination|\$page\b/);
+  assert.doesNotMatch(query, /products|filters|numberOf|pagination|\$page\b/);
 });
 
 test("the path endpoint answers JSON for known locales only", async () => {
@@ -790,6 +796,206 @@ const setUpMiddleware = (t, answer) => {
     productRedirect(new NextRequest(`https://store.example${path}`, init));
   return { calls, request };
 };
+
+const retiredFixture = (t) => {
+  const world = setUpRoute();
+  const totals = [];
+  world.hooks.brandTotal = (variables) => {
+    totals.push(variables);
+    return 49;
+  };
+  const { GET } = createLoader({ "@/lib/productRoute": world })(
+    join(src, "app/api/product-path/[locale]/[compositeId]/route.ts")
+  );
+  const middleware = setUpMiddleware(t, (url) => {
+    const [locale, compositeId] = new URL(url).pathname.split("/").slice(-2);
+    return GET(new Request(url), { params: { locale, compositeId } });
+  });
+  return { ...middleware, world, totals };
+};
+
+test("only the historical product path permanently redirects to its live brand", async (t) => {
+  const { request, totals, world } = retiredFixture(t);
+  const checkHead = async (path, status) => {
+    const reads = world.calls.length;
+    const head = await request(path, { method: "HEAD" });
+    assert.equal(head.status, status, path);
+    assert.equal(head.headers.get("location"), null);
+    assert.equal(head.body, null);
+    assert.equal(world.calls.length, reads);
+    assert.equal(world.stateCalls.at(-1).offline, true);
+    assert.equal(world.stateCalls.at(-1).authoritative, false);
+  };
+  for (const locale of ["uk", "ru"]) {
+    const path = `/${locale}/hookah/karma/${RETIRED}`;
+    await checkHead(path, 200);
+    const response = await request(path);
+    assert.equal(response?.status, 301, path);
+    assert.equal(
+      response.headers.get("location"),
+      `https://store.example/${locale}/hookah/karma`
+    );
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.ok(world.stateCalls.at(-1).authoritative);
+    assert.deepEqual(totals.at(-1), {
+      locale,
+      brand: {
+        category: { name: { eq: "hookah" } },
+        brand: { slug: { eq: "karma" } }
+      }
+    });
+    await checkHead(path, 200);
+    await checkHead(`/${locale}/hookah/other/${RETIRED}`, 404);
+    await checkHead(`/${locale}/tobacco/swipe/${RETIRED}`, 404);
+    assert.deepEqual(
+      await world.findProductRoute(locale, RETIRED, {
+        storedOnly: true,
+        fresh: true,
+        verifyRetirement: true
+      }),
+      { path: undefined, current: true }
+    );
+    assert.equal(world.stateCalls.at(-1).offline, true);
+    assert.equal(world.stateCalls.at(-1).authoritative, false);
+    for (const other of [
+      path + "-unknown",
+      `/${locale}/hookah/karma/621`,
+      `/${locale}/hookah/other/${RETIRED}`,
+      `/${locale}/tobacco/karma/${RETIRED}`,
+      `/${locale}/hookah/karma/777-missing`
+    ]) {
+      assert.equal(await request(other), undefined, other);
+    }
+    assert.equal(
+      await request(path, { headers: { "sec-fetch-dest": "empty" } }),
+      undefined
+    );
+  }
+  assert.equal(totals.length, 2);
+});
+
+test("only a historical GET waits for slow retirement confirmation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = gate();
+  const { calls, request } = setUpMiddleware(t, async () => {
+    await slow.opened;
+    return Response.json({ path: null, current: true, retired: true });
+  });
+  const path = `/ru/hookah/karma/${RETIRED}`;
+  const exact = request(path);
+  const ordinary = request("/ru/hookah/karma/626-old");
+  const wrongBrand = request(`/ru/hookah/other/${RETIRED}`);
+  const head = request(path, { method: "HEAD" });
+  t.mock.timers.tick(1_600);
+  slow.open();
+  const response = await exact;
+  assert.equal(response?.status, 301);
+  assert.equal(
+    response.headers.get("location"),
+    "https://store.example/ru/hookah/karma"
+  );
+  assert.equal(await ordinary, undefined);
+  assert.equal(await wrongBrand, undefined);
+  assert.equal((await head).status, 200);
+  assert.deepEqual(
+    calls.map(({ init }) => init.signal.aborted),
+    [false, true, true, true]
+  );
+});
+
+test("a historical GET gives up without redirecting when verification stalls", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { calls, request } = setUpMiddleware(t, () => new Promise(() => {}));
+  const pending = request(`/uk/hookah/karma/${RETIRED}`);
+  t.mock.timers.tick(5_000);
+  assert.equal(await pending, undefined);
+  assert.equal(calls[0].init.signal.aborted, true);
+});
+
+test("a restored route takes priority and a move follows the current product", async (t) => {
+  const { request, world, totals } = retiredFixture(t);
+  const path = `/uk/hookah/karma/${RETIRED}`;
+  assert.equal((await request(path))?.status, 301);
+  world.routes.uk.push(routeOf(RETIRED, 621, ["hookah", "karma", RETIRED]));
+  world.state.publish({ products: [{ odId: 621, compositeId: RETIRED }] });
+  assert.equal(await request(path), undefined);
+  const alias = await request(`/uk/hookah/other/${RETIRED}`);
+  assert.equal(alias.status, 308);
+  assert.equal(alias.headers.get("location"), "https://store.example" + path);
+  assert.equal(world.stateCalls.at(-1).brief, true);
+  world.routes.uk = [routeOf("621-new", 621, ["hookah", "karma", "621-new"])];
+  world.state.publish({
+    products: [{ odId: 621, compositeId: RETIRED }],
+    withdraw: [`uk:${RETIRED}`]
+  });
+  const moved = await request(path + "?utm_medium=old");
+  assert.equal(moved?.status, 308);
+  assert.equal(
+    moved.headers.get("location"),
+    "https://store.example/uk/hookah/karma/621-new?utm_medium=old"
+  );
+  await settle();
+  const head = await request(path + "?utm_medium=old", { method: "HEAD" });
+  assert.equal(head.status, 308);
+  assert.equal(head.headers.get("location"), moved.headers.get("location"));
+  assert.equal(totals.length, 1);
+});
+
+test("a stale absence, failed lookup or empty brand never redirects a retired path", async (t) => {
+  const path = `/ru/hookah/karma/${RETIRED}`;
+  const { request, world } = retiredFixture(t);
+  world.hooks.answer = () => {
+    throw new Error("offline");
+  };
+  assert.equal(await request(path), undefined);
+  world.hooks.answer = undefined;
+  world.hooks.confirmed = false;
+  assert.equal(await request(path), undefined);
+  world.hooks.confirmed = true;
+  for (const total of [0, null, "49", -1]) {
+    world.state.publish({ products: [{ odId: 626 }] });
+    world.hooks.brandTotal = () => total;
+    assert.equal(await request(path), undefined);
+  }
+  world.state.publish({ products: [{ odId: 626 }] });
+  world.hooks.brandTotal = () => {
+    throw new Error("offline");
+  };
+  assert.equal(await request(path), undefined);
+});
+
+test("a retirement outside a render still checks the publication after the count", async (t) => {
+  const path = `/uk/hookah/karma/${RETIRED}`;
+  const { request, world } = retiredFixture(t);
+  world.hooks.brandTotal = () => {
+    world.state.set({ ...world.state.get(), epoch: "replaced" });
+    return 49;
+  };
+  assert.equal(await request(path), undefined);
+  world.state.publish({ products: [{ odId: 626 }] });
+  world.hooks.brandTotal = () => {
+    world.hooks.confirmed = false;
+    return 49;
+  };
+  assert.equal(await request(path), undefined);
+});
+
+test("a missing or malformed answer cannot establish retirement", async (t) => {
+  const path = `/uk/hookah/karma/${RETIRED}`;
+  for (const data of [
+    { path: null, current: true },
+    { path: null, current: false, retired: true },
+    { current: true, retired: true },
+    {
+      path: ["hookah", "//other.example", "621-new"],
+      current: true,
+      retired: true
+    }
+  ]) {
+    const { request } = setUpMiddleware(t, () => Response.json(data));
+    assert.equal(await request(path), undefined);
+  }
+});
 
 test("an outdated product URL is redirected permanently to the canonical one", async (t) => {
   const { calls, request } = setUpMiddleware(t, () =>
@@ -1221,6 +1427,8 @@ test("only product and listing paths are treated as catalog pages", () => {
     "/uk/blog/vybir-vuhillya",
     "/uk/tobacco/darkside/cola",
     "/en/hookah",
+    "/en/top-products",
+    "/uk/discount-products/extra",
     "/uk/cached-listing/hookah"
   ]) {
     assert.equal(isCatalogPagePath(path), false, path);

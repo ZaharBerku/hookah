@@ -61,8 +61,7 @@ export default async function Brand(props: {
       locale: params.locale,
       searchParams,
       category: Category.TOBACCO,
-      brandSlug: params.brand,
-      path: `tobacco/${params.brand}`
+      brandSlug: params.brand
     }),
     listingFilter({
       locale,

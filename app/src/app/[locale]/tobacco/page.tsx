@@ -106,8 +106,7 @@ export default async function TobaccoPage(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.TOBACCO,
-      path: "tobacco"
+      category: Category.TOBACCO
     }),
     listingFilter({
       locale,

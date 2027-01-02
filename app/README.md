@@ -93,13 +93,14 @@ To check new texts for copies elsewhere on the web (paid, run by hand), see `nod
 
 ## HEAD requests
 
-HEAD requests to product and listing pages must not reach Strapi or render the page. The middleware answers them itself:
+HEAD requests to product and listing pages must not reach Strapi or render the page. The middleware answers them directly.
 
-- **Product URLs.** `productRedirect` calls `/api/product-path/...?stored=1`. This lookup only reads route state that earlier GET requests already saved. It never asks the CMS (see `storedOnly` in `src/lib/catalogRead.ts` and `offline` in `src/lib/catalogState.ts`). If an answer is saved, HEAD gets the same 308 or 307 with the same `Location`, or the same 404, as GET. If nothing is saved, `headRequest` in `src/lib/headRequest.ts` returns an empty 200.
+- **Product URLs.** `productRedirect` calls `/api/product-path/...?stored=1`. It uses only saved route data (see `storedOnly` in `src/lib/catalogRead.ts` and `offline` in `src/lib/catalogState.ts`). HEAD repeats a saved move with its 308 or 307 and `Location`. A current record of a missing product gives 404. With no saved answer, HEAD returns an empty 200.
+- **Historical product URLs.** When the exact historical path has a saved record of a missing product, HEAD still returns an empty 200. Only GET checks that the product is gone and the brand still has published products in that language before sending a 301. Use GET without following redirects to verify the status and `Location`.
 - **Listing URLs.** `headRequest` returns an empty 200.
 - **Removed brands.** These still get the 410 from `removedCatalog`, which runs first.
 
-The empty 200 sends `Cache-Control: public, max-age=0, must-revalidate`, so the CDN does not cache it. Vercel also keys its cache on the request method, so a HEAD response is never served for a GET. GET requests work as before, and so does `scripts/warm-cache.mjs`, which sends GET.
+The empty 200 sends `Cache-Control: public, max-age=0, must-revalidate`, so the CDN does not cache it. Vercel also keys its cache on the request method, so a HEAD response is never served for a GET. The cache warmer in `scripts/warm-cache.mjs` sends GET.
 
 **Why this exists.** On 21 December 2026 a client walked the sitemap and sent HEAD to every product page in both locales. Each HEAD looked up the route in the CMS and rendered the page in full. Strapi runs as a single instance, and it returned about 15,000 503s in 17 minutes.
 

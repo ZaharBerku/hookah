@@ -68,8 +68,7 @@ export default async function PodType(props: {
       locale: params.locale,
       searchParams,
       category: Category.POD,
-      type: params.type,
-      path: `pod/${params.type}`
+      type: params.type
     }),
     listingFilter({
       locale,

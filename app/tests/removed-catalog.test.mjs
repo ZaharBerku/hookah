@@ -48,3 +48,25 @@ test("kept brands and same slugs in other categories pass through", () => {
     assert.equal(removedCatalog(request(path)), undefined, path);
   }
 });
+
+test("removed tobacco pages take priority over pagination and product lookups", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ path: null })
+  );
+  const middleware = createLoader({})(join(src, "middleware.ts")).default;
+  for (const locale of ["uk", "ru"]) {
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of [
+        "flow?page=10000",
+        "molfar/621-kalyan-karma-3-0-clear-walnut"
+      ]) {
+        const response = await middleware(
+          request(`/${locale}/tobacco/${path}`, method)
+        );
+        assert.equal(response.status, 410);
+        assert.equal(response.headers.get("location"), null);
+      }
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});

@@ -113,8 +113,7 @@ export default async function Coal(props: {
       getInitialProductList({
         locale: params.locale,
         searchParams,
-        category: Category.COAL,
-        path: "coal"
+        category: Category.COAL
       }),
       laterPage
         ? null

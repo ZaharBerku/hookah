@@ -39,7 +39,7 @@ const fetchPage = async (
 };
 
 // Pages that disagree on the size of the list mean it changed while being read.
-const fetchAllPages = async (
+export const fetchAllPages = async (
   query: DocumentNode,
   variables: Record<string, unknown> = {},
   signal?: AbortSignal,

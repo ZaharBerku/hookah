@@ -1,13 +1,11 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
-import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
-import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
+import { ProductLinks } from "@/componets/organisms/ProductLinks";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
-import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getProductMetaText } from "@/lib/productMeta";
 import { loadPageReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
@@ -54,9 +52,6 @@ export default async function HookahProduct(props: {
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = buildAlternates(locale, path).canonical;
-  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
-    onPage: true
-  }).then((parts) => parts.map((part) => part.compositeId));
   const reviews = await loadPageReviews(product);
   const jsonLd = buildProductJsonLd({
     product,
@@ -81,19 +76,7 @@ export default async function HookahProduct(props: {
         ])}
       />
       <HookahProductPage
-        compatibleParts={
-          <>
-            <CompatibleParts
-              compositeId={product.compositeId}
-              locale={locale}
-            />
-            <CompanionProducts
-              compositeId={product.compositeId}
-              locale={locale}
-              exclude={compatibleIds}
-            />
-          </>
-        }
+        compatibleParts={<ProductLinks path={path} locale={locale} />}
         data={withReviews(
           withDescriptionHtml(data.products.data?.at(0), locale),
           reviews

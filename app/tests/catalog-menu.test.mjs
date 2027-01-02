@@ -10,6 +10,7 @@ import { renderMenu } from "./support/menu-open.mjs";
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { NextIntlClientProvider } = appRequire("next-intl");
+const { parse } = appRequire("next/dist/compiled/node-html-parser");
 
 const nav = JSON.parse(
   readFileSync(
@@ -282,18 +283,39 @@ test("subtypes come first, so a short viewport never hides them", () => {
   }
 });
 
-test("every type with children ends with a link to the whole type", () => {
-  const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  for (const category of nav) {
-    for (const type of category.list ?? []) {
-      if (!type.list) continue;
-      const all = new RegExp(
-        `<a href="${RegExp.escape(type.link)}"[^>]*>Усі товари<span class="sr-only">: ${RegExp.escape(type.name)}</span>`
-      );
-      assert.match(html, all, type.link);
+for (const locale of ["uk", "ru"]) {
+  test(`${locale}: only groups with visible children add a second link to the parent`, () => {
+    const messages = appRequire(`./messages/${locale}.json`);
+    const types = messages.Nav.menu.flatMap((item) => item.list ?? []);
+    for (const compact of [false, true]) {
+      const menu = parse(renderLocalizedMenu(locale, messages, compact));
+      const empty = [];
+      for (const type of types) {
+        if (!type.list?.length) continue;
+        const visible = type.list
+          .slice(0, MENU_CHILD_LIMIT)
+          .some((child) => menuLinks.has(child.link));
+        const links = menu.querySelectorAll(`a[href="/${locale}${type.link}"]`);
+        assert.equal(links.length, visible ? 2 : 1, type.link);
+        assert.equal(links[0].text.trim(), type.name);
+        if (visible) {
+          assert.equal(
+            links[1].text.trim(),
+            `${messages.Nav.menuAll}: ${type.name}`
+          );
+          assert.equal(
+            links[1].querySelector(".sr-only").text,
+            `: ${type.name}`
+          );
+        } else {
+          empty.push(type);
+        }
+      }
+      assert.equal(empty.length, 7);
+      assert.equal(panelLayout({ list: empty }, null).columns, 2);
     }
-  }
-});
+  });
+}
 
 test("every panel starts hidden and belongs to its category link", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));

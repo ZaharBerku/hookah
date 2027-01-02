@@ -137,11 +137,10 @@ export const panelTypes = (category: NavListType) => {
 };
 
 export const panelLayout = (category: NavListType, room: Room | null) => {
-  const lines = (category.list ?? []).reduce(
-    (sum, type) =>
-      sum + 1 + (type.list ? visibleMenuChildren(type.list).length + 1 : 0),
-    0
-  );
+  const lines = (category.list ?? []).reduce((sum, type) => {
+    const children = visibleMenuChildren(type.list ?? []);
+    return sum + 1 + (children.length ? children.length + 1 : 0);
+  }, 0);
   let columns = Math.max(
     1,
     Math.min(
@@ -258,7 +257,7 @@ const Panel: FC<PanelProps> = ({
           )}
           <List style={layout.list}>
             {group.items.map((type) => {
-              const children = type.list ?? [];
+              const children = visibleMenuChildren(type.list ?? []);
               const position = shown.indexOf(type) + 1;
               return (
                 <List.Item
@@ -283,7 +282,7 @@ const Panel: FC<PanelProps> = ({
                   </Link>
                   {children.length > 0 && (
                     <List className="mt-1 ml-px pl-3 border-l border-black border-opacity-10">
-                      {visibleMenuChildren(children).map((child, index) => (
+                      {children.map((child, index) => (
                         <List.Item
                           key={child.link}
                           className={childClassName(index)}

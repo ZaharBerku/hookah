@@ -25,6 +25,19 @@ const messages = Object.fromEntries(
 );
 const BUY_HOOKAH = { uk: "купити кальян", ru: "купить кальян" };
 
+// Brand listings of the live sitemap; isLiveRoute knows only those with texts of their own.
+const brandPages = new Set(
+  JSON.parse(
+    readFileSync(
+      new URL("./fixtures/brand-pages.json", import.meta.url),
+      "utf8"
+    )
+  )
+);
+const pathOf = (locale, href) => href.slice(`/${locale}/`.length);
+const isLiveLink = (locale, href) =>
+  isLiveRoute(messages[locale], href) || brandPages.has(pathOf(locale, href));
+
 const HOOKAH_ARTICLES = [
   "budova-kalianu",
   "personalnyi-mundshtuk",
@@ -137,6 +150,38 @@ const TOPIC_LINKS = {
   "hrynder-svoimy-rukamy": "bong/hryndery"
 };
 
+const CATEGORY_TARGETS = [
+  "hookah",
+  "bong",
+  "accessory/chasha",
+  "tobacco",
+  "coal"
+];
+const BRAND_LINKS = {
+  "yak-pochystyty-kalian": [
+    "accessory/shchitky-ta-ochyshchuvachi/storm",
+    "accessory/shchitky-ta-ochyshchuvachi/yahya"
+  ],
+  "personalnyi-mundshtuk": [
+    "accessory/personalni-mundshtuki/yahya",
+    "accessory/personalni-mundshtuki/hornet"
+  ],
+  "yak-vybraty-bonh": ["bong/bonhy/amsterdam", "bong/bonhy/boost"],
+  "rozmir-shlifa-bonha": ["bong/shlify/grace-glass", "bong/shlify/amsterdam"],
+  "yak-vybraty-hrynder": ["bong/hryndery/champ-high", "bong/hryndery/mistiq"],
+  "yak-chystyty-bonh": [
+    "accessory/shchitky-ta-ochyshchuvachi/storm",
+    "bong/shlify/boost"
+  ],
+  "perkolyator-u-bonhu": ["bong/bonhy/grace-glass", "bong/bonhy/mistiq"],
+  "shcho-take-vodnyk": ["bong/bonhy/mistiq", "bong/shlify/amsterdam"],
+  "yak-vybraty-trubku": ["bong/trubky/mistiq", "bong/trubky/champ-high"],
+  "yak-zapravyty-podik": [
+    "pod/pod-systemy/elf-bar",
+    "pod/pod-systemy/vaporesso"
+  ]
+};
+
 const load = createLoader({
   "next-intl/server": {
     getTranslations: async ({ locale, namespace }) =>
@@ -224,7 +269,7 @@ test("every see-also link has copy with one live same-locale link in both locale
       const found = [...text.matchAll(/\[([^\]]+)\]\((\/[^)]*)\)/g)];
       assert.equal(found.length, 1, text);
       const [, anchor, path] = found[0];
-      assert.ok(isLiveRoute(messages[locale], `/${locale}${path}`), path);
+      assert.ok(isLiveLink(locale, `/${locale}${path}`), path);
       assert.doesNotMatch(anchor, /^(тут|здесь|детальніше|подробнее)$/i);
       return anchor;
     });
@@ -261,7 +306,7 @@ test("every known article renders a see-also block of live links of its own loca
       assert.equal(new Set(links.map(({ text }) => text)).size, links.length);
       for (const { href } of links) {
         assert.ok(href.startsWith(`/${locale}/`), href);
-        assert.ok(isLiveRoute(messages[locale], href), `${href} is not live`);
+        assert.ok(isLiveLink(locale, href), `${href} is not live`);
       }
       if (TOPIC_LINKS[slug]) {
         assert.ok(
@@ -315,6 +360,48 @@ test("pod articles link pod sections only, with neutral copy", async () => {
       );
       assert.doesNotMatch(html, POD_COPY_BAN, `${locale}/${slug}`);
     }
+  }
+});
+
+test("articles on branded goods link the live pages of those brands by name", async () => {
+  for (const locale of locales) {
+    for (const [slug, paths] of Object.entries(BRAND_LINKS)) {
+      const { links } = await seeAlso(locale, slug);
+      const destinations = links.map(({ href }) => pathOf(locale, href));
+      assert.equal(new Set(destinations).size, links.length);
+      for (const path of paths) {
+        const link = links[destinations.indexOf(path)];
+        assert.ok(link, `${locale}/${slug} misses ${path}`);
+        assert.ok(brandPages.has(path), path);
+        const brand = path.split("/").at(-1).replaceAll("-", " ");
+        assert.ok(link.text.toLowerCase().includes(brand), link.text);
+      }
+      const counted = destinations.filter(
+        (path) => CATEGORY_TARGETS.includes(path) || brandPages.has(path)
+      );
+      assert.ok(counted.length >= 2, `${locale}/${slug}`);
+    }
+  }
+});
+
+test("a link leads to one page in both locales and a brand line serves one article", () => {
+  const [uk, ru] = locales.map((locale) =>
+    Object.fromEntries(
+      Object.entries(messages[locale].Blog.seeAlso.links).map(([key, text]) => [
+        key,
+        text.match(/\]\(\/([^)]*)\)/)[1]
+      ])
+    )
+  );
+  assert.deepEqual(ru, uk);
+  const brandKeys = Object.keys(uk).filter((key) => brandPages.has(uk[key]));
+  assert.equal(brandKeys.length, Object.values(BRAND_LINKS).flat().length);
+  for (const key of brandKeys) {
+    const users = SEE_ALSO_ARTICLES.filter((slug) =>
+      articleSeeAlso(slug, "general").includes(key)
+    );
+    assert.equal(users.length, 1, key);
+    assert.ok(BRAND_LINKS[users[0]]?.includes(uk[key]), key);
   }
 });
 

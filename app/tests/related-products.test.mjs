@@ -61,7 +61,9 @@ function setup(t, category, answer) {
         answer(operationName, variables) ??
         {
           GetProductByCompositeId: listing([
-            product(category, parseInt(compositeId, 10), locale)
+            product(category, parseInt(compositeId, 10), locale, {
+              compositeId
+            })
           ]),
           GetCompatibleParts: { compatibleParts: [] },
           GetCompanionProducts: { companionProducts: [] },
@@ -211,6 +213,62 @@ test("a publication without lists expires only cards for the changed product or 
   assert.deepEqual(expires(2), [true, false]);
   assert.deepEqual(expires(5), [false, true]);
   assert.deepEqual(expires(3), [true, true]);
+});
+
+test("a late group refresh expires only the localized card that served stale links", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const source = `1-${"a".repeat(193)}`;
+  const rows = [source, 2, 3, 4, 5, 6].map((id) => product("hookah", id));
+  let group = listing(rows);
+  const { render, calls, publish } = setup(t, "hookah", (name, { locale }) => {
+    if (name !== "GetRelatedProducts") return;
+    return locale === "uk"
+      ? group
+      : listing([product("hookah", source, locale)]);
+  });
+  const first = await render(source);
+  const neighbor = await render(5);
+  const translated = await render(source, "ru");
+  assert.ok(neighbor.links.includes(`/uk/hookah/brand/${source}-item`));
+  const expires = (card, tags) =>
+    [card, neighbor, translated].map(({ store }) =>
+      tags.some((tag) => store.tags.includes(tag))
+    );
+  const purged = [];
+  first.store.incrementalCache.revalidateTag = async (tags) => {
+    purged.push(...tags);
+  };
+  const tags = publish({ products: [{ odId: 2, compositeId: "2-item" }] });
+  assert.deepEqual(expires(first, tags), [true, false, false]);
+
+  const refresh = Promise.withResolvers();
+  group = refresh.promise;
+  const pending = render(source);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(2000);
+  const stale = await pending;
+  assert.equal(stale.store.revalidate, 60);
+  const unavailable = messages("uk").Availability.isNotHave;
+  assert.ok(related(stale.html).includes(unavailable));
+  assert.deepEqual(purged, []);
+
+  t.mock.timers.tick(850);
+  rows[1] = product("hookah", 2, "uk", { numberOf: 5 });
+  refresh.resolve(listing(rows));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(2000);
+  await new Promise(setImmediate);
+  assert.deepEqual(expires(stale, purged), [true, false, false]);
+  const fresh = await render(source);
+  assert.equal(fresh.store.revalidate, undefined);
+  assert.deepEqual(fresh.links, first.links);
+  assert.ok(!related(fresh.html).includes(unavailable));
+  assert.equal(
+    calls.filter(
+      ([name, vars]) => name === "GetRelatedProducts" && vars.locale === "uk"
+    ).length,
+    2
+  );
 });
 
 test("a slow first group read finishes after the card times out and supplies the next card", async (t) => {

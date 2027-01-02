@@ -1,8 +1,9 @@
 import { gql } from "@apollo/client";
 import { print } from "graphql";
+import { createHash } from "node:crypto";
 
 import { fetchAllPages, type CatalogRow } from "@/lib/catalogProducts";
-import { markCatalogDegraded, productPageTag } from "@/lib/catalogRead";
+import { groupPageTag, markCatalogDegraded } from "@/lib/catalogRead";
 import { isRemovedCatalogPath } from "@/lib/removedCatalog";
 import { cachedCatalog } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
@@ -122,6 +123,10 @@ export async function loadRelatedGroup(path: ProductPath, locale: Locale) {
       : { type: { slugType: { eq: group } } })
   };
   try {
+    // A long slug in the recovery tag would fall back to purging the whole catalog.
+    const pageId = createHash("sha256")
+      .update(path[path.length - 1])
+      .digest("base64url");
     return await withTimeout(
       cachedCatalog(
         [print(query), locale, category, group],
@@ -130,7 +135,7 @@ export async function loadRelatedGroup(path: ProductPath, locale: Locale) {
           return relatedGroup(rows, locale, path);
         },
         {
-          pageTags: [productPageTag(path[path.length - 1])],
+          pageTags: [groupPageTag(`related:${locale}:${pageId}`)],
           identities: (items: RelatedProduct[]) =>
             items.map(({ compositeId }) => `${locale}:${compositeId}`)
         }

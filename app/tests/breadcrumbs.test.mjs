@@ -123,6 +123,21 @@ for (const locale of ["uk", "ru"]) {
     assert.doesNotMatch(nav, /overflow-x-auto/);
   });
 
+  test(`${locale}: a product trail still resolves a brand listed only on its parent page`, async () => {
+    const { getBreadcrumbProps } = load(
+      resolve(src, "utils/seo/breadcrumbs.ts")
+    );
+    const { items } = await getBreadcrumbProps(locale, [
+      { slug: "accessory" },
+      { slug: "shchitky-ta-ochyshchuvachi" },
+      { slug: "schmand-weg" },
+      { slug: "1246-poroshok-schmand-weg", name: "Schmand Weg 1246" }
+    ]);
+    const brand = `/${locale}/accessory/shchitky-ta-ochyshchuvachi/schmand-weg`;
+    assert.deepEqual(items.at(-2), { name: "Schmand Weg", path: brand });
+    assert.equal(items.at(-1).path, `${brand}/1246-poroshok-schmand-weg`);
+  });
+
   test(`${locale}: product and checkout trails preserve every ancestor`, async () => {
     const { getBreadcrumbProps } = load(
       resolve(src, "utils/seo/breadcrumbs.ts")

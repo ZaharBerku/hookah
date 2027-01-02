@@ -37,8 +37,7 @@ import {
   useSearchReport
 } from "../CatalogSearch";
 import { CategoryIcon } from "../CategoryIcon";
-
-const MENU_CHILD_LIMIT = 4;
+import { MENU_CHILD_LIMIT, visibleMenuChildren } from "./children";
 
 const SWITCH_DELAY = 120;
 const CLOSE_DELAY = 200;
@@ -140,9 +139,7 @@ export const panelTypes = (category: NavListType) => {
 export const panelLayout = (category: NavListType, room: Room | null) => {
   const lines = (category.list ?? []).reduce(
     (sum, type) =>
-      sum +
-      1 +
-      (type.list ? Math.min(type.list.length, MENU_CHILD_LIMIT) + 1 : 0),
+      sum + 1 + (type.list ? visibleMenuChildren(type.list).length + 1 : 0),
     0
   );
   let columns = Math.max(
@@ -286,27 +283,25 @@ const Panel: FC<PanelProps> = ({
                   </Link>
                   {children.length > 0 && (
                     <List className="mt-1 ml-px pl-3 border-l border-black border-opacity-10">
-                      {children
-                        .slice(0, MENU_CHILD_LIMIT)
-                        .map((child, index) => (
-                          <List.Item
-                            key={child.link}
-                            className={childClassName(index)}
+                      {visibleMenuChildren(children).map((child, index) => (
+                        <List.Item
+                          key={child.link}
+                          className={childClassName(index)}
+                        >
+                          <Link
+                            href={child.link}
+                            onClick={() =>
+                              onNavigate("mega_menu", child.link, index + 1)
+                            }
+                            className={cx(
+                              "block w-fit text-sm leading-5 py-0.5 text-secondary-base hover:text-primary",
+                              focusRing
+                            )}
                           >
-                            <Link
-                              href={child.link}
-                              onClick={() =>
-                                onNavigate("mega_menu", child.link, index + 1)
-                              }
-                              className={cx(
-                                "block w-fit text-sm leading-5 py-0.5 text-secondary-base hover:text-primary",
-                                focusRing
-                              )}
-                            >
-                              {child.name}
-                            </Link>
-                          </List.Item>
-                        ))}
+                            {child.name}
+                          </Link>
+                        </List.Item>
+                      ))}
                       <List.Item>
                         <Link
                           href={type.link}

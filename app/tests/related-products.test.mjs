@@ -54,8 +54,8 @@ function setup(t, category, answer) {
     globalThis,
     "fetch",
     withCatalogState(catalog, async (_, init) => {
-      const { operationName, variables } = JSON.parse(init.body);
-      calls.push([operationName, variables]);
+      const { operationName, variables, query } = JSON.parse(init.body);
+      calls.push([operationName, variables, query]);
       const { locale, compositeId } = variables;
       const data =
         answer(operationName, variables) ??
@@ -190,6 +190,56 @@ test("two pages of one group share a fill, cover the last item and ignore source
   publish({ all: true });
   assert.deepEqual((await render(1)).links, bySource[0].links);
   assert.equal(reads(), 4);
+});
+
+test("overlapping pages with unchanged totals degrade once and retry without a publication", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const rows = Array.from({ length: 316 }, (_, index) => ({
+    documentId: `document-${index + 114}`,
+    ...product("accessory", index + 114)
+  }));
+  let overlap = true;
+  const { render, calls } = setup(t, "accessory", (operation, { page }) => {
+    if (operation !== "GetRelatedProducts") return;
+    const data = page === 1 ? rows.slice(0, 250) : rows.slice(250);
+    if (page === 2 && overlap) data[0] = rows[249];
+    return listing(data, 2, 316);
+  });
+  const first = await render(353);
+  assert.deepEqual(first.links, []);
+  assert.equal(first.store.revalidate, 60);
+  overlap = false;
+  const restored = await render(364);
+  assert.equal(restored.store.revalidate, undefined);
+  assert.equal(restored.links.length, 4);
+  assert.ok(restored.links.includes("/uk/accessory/chasha/brand/363-item"));
+  assert.equal((await render(353)).links.length, 4);
+  const reads = calls.filter(([name]) => name === "GetRelatedProducts");
+  assert.deepEqual(
+    reads.map(([, vars]) => vars.page),
+    [1, 2, 1, 2]
+  );
+  assert.match(reads[0][2], /\bdata\s*\{\s*documentId\b/);
+});
+
+test("distinct documents, local duplicates and rows without an identity stay usable across pages", async (t) => {
+  const row = (id, documentId, locale = "uk") => ({
+    documentId,
+    ...product("hookah", id, locale)
+  });
+  const pages = [
+    [row(1, "a"), row(1, "a"), row(2, "b"), row(3), row(4, " "), null],
+    [row(1, "c"), row("1-other", "d"), row(5), row(6, " "), row(7, "b", "ru")]
+  ];
+  const { render } = setup(t, "hookah", (name, { page }) => {
+    if (name === "GetRelatedProducts") return listing(pages[page - 1], 2, 11);
+  });
+  for (const id of [1, "1-other"]) {
+    const { links, store } = await render(id);
+    assert.equal(store.revalidate, undefined);
+    assert.equal(links.length, 4);
+    assert.doesNotMatch(links.join(" "), /\/(1|7)-/);
+  }
 });
 
 test("a publication without lists expires only cards for the changed product or showing it", async (t) => {

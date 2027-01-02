@@ -11,7 +11,7 @@ import { withReadDeadline } from "@/lib/withTimeout";
 const MAX_PAGES = 100;
 const PAGE_TIMEOUT_MS = 10_000;
 
-export type CatalogRow = { attributes: any };
+export type CatalogRow = { documentId?: string; attributes: any };
 
 type Pagination = { pageCount: number; total: number };
 
@@ -43,7 +43,8 @@ export const fetchAllPages = async (
   query: DocumentNode,
   variables: Record<string, unknown> = {},
   signal?: AbortSignal,
-  pageTimeoutMs?: number
+  pageTimeoutMs?: number,
+  options?: { rejectDocumentOverlap: boolean }
 ) => {
   const first = await fetchPage(query, 1, variables, signal, pageTimeoutMs);
   const { pageCount, total } = first.meta.pagination;
@@ -62,12 +63,29 @@ export const fetchAllPages = async (
   for (let page = 2; page <= pageCount; page++) {
     pages.push(await fetchPage(query, page, variables, signal, pageTimeoutMs));
   }
-  for (const { meta } of pages) {
+  const pageById = new Map<string, number>();
+  for (let page = 0; page < pages.length; page++) {
+    const { meta, data } = pages[page];
     if (
       meta.pagination.pageCount !== pageCount ||
       meta.pagination.total !== total
     ) {
       throw new Error("The product list changed while it was being read");
+    }
+    if (!options?.rejectDocumentOverlap || pages.length === 1) continue;
+    for (const row of data) {
+      const id = row?.documentId;
+      if (
+        typeof id !== "string" ||
+        !id.trim() ||
+        row.attributes?.locale !== variables.locale
+      )
+        continue;
+      const previous = pageById.get(id);
+      if (previous !== undefined && previous !== page) {
+        throw new Error("Strapi returned overlapping product pages");
+      }
+      pageById.set(id, page);
     }
   }
   const rows = pages.flatMap(({ data }) => data);

@@ -29,6 +29,7 @@ const query = gql`
       pagination: { page: $page, pageSize: 250 }
     ) {
       data {
+        documentId
         attributes {
           compositeId
           locale
@@ -131,7 +132,13 @@ export async function loadRelatedGroup(path: ProductPath, locale: Locale) {
       cachedCatalog(
         [print(query), locale, category, group],
         async (signal) => {
-          const rows = await fetchAllPages(query, { locale, filters }, signal);
+          const rows = await fetchAllPages(
+            query,
+            { locale, filters },
+            signal,
+            undefined,
+            { rejectDocumentOverlap: true }
+          );
           return relatedGroup(rows, locale, path);
         },
         {

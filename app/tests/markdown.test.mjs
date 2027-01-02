@@ -46,6 +46,75 @@ test("a product gets its description as HTML and drops the markdown", () => {
   assert.equal(withDescriptionHtml(undefined), undefined);
 });
 
+const productHtml = (descriptionMarkdown, locale) =>
+  withDescriptionHtml({ attributes: { descriptionMarkdown } }, locale)
+    .attributes.descriptionHtml;
+
+test("product descriptions link directly to the nine moved hoses in each locale", () => {
+  const hoses = [
+    "2183-shlang-silikonovij-bez-mundshtuku-leopard-bilij-z-korichnevim",
+    "2184-shlang-silikonovij-bez-mundshtuku-liberty-riznokolorovij",
+    "2185-shlang-silikonovij-bez-mundshtuku-yellow-strike-riznokolorovij",
+    "2186-shlang-silikonovij-bez-mundshtuku-zebra-flow-bilij-z-chornim",
+    "2187-shlang-silikonovij-bez-mundshtuku-black-marble-chornij-z-bilim",
+    "2188-shlang-silikonovij-bez-mundshtuku-carnage-black-chornij-z-bilim",
+    "2189-shlang-silikonovij-bez-mundshtuku-jolly-roger-chornij-z-bilim",
+    "2190-shlang-silikonovij-bez-mundshtuku-manga-twist-riznokolorovij",
+    "2191-shlang-silikonovij-bez-mundshtuku-urban-pop-riznokolorovij"
+  ];
+  for (const locale of ["uk", "ru"]) {
+    const base = `/${locale}/accessory/shlangi`;
+    for (const slug of hoses) {
+      assert.equal(
+        productHtml(`[hose](${base}/hookah-store/${slug})`, locale),
+        `<p><a href="${base}/2x2-hookah/${slug}">hose</a></p>`
+      );
+    }
+  }
+});
+
+test("hose links preserve formatting, titles, query escaping and fragments", () => {
+  const slug =
+    "2190-shlang-silikonovij-bez-mundshtuku-manga-twist-riznokolorovij";
+  const old = `/uk/accessory/shlangi/hookah-store/${slug}`;
+  const current = `/uk/accessory/shlangi/2x2-hookah/${slug}`;
+  const markdown = (href) =>
+    `[**Manga Twist**](${href}?a=1&b=2#info "A & B") and [details][hose]\n\n[hose]: ${href}#details`;
+  assert.equal(productHtml(markdown(old), "uk"), micromark(markdown(current)));
+});
+
+test("only exact same-locale hose anchors in product markdown change", () => {
+  const slug =
+    "2183-shlang-silikonovij-bez-mundshtuku-leopard-bilij-z-korichnevim";
+  const old = `/uk/accessory/shlangi/hookah-store/${slug}`;
+  const untouched = [
+    old.replace("2183", "2182"),
+    old.replace("2183", "2192"),
+    old.replace("2183", "2184"),
+    `${old}-other`,
+    `${old}/more`,
+    old.replace("hookah-store", "another-brand"),
+    old.replace("hookah-store", "2x2-hookah"),
+    old.replace("shlangi", "kolbi"),
+    old.replace("/uk/", "/ru/"),
+    old.replace("/uk/", "/en/"),
+    `https://example.org${old}`,
+    `//example.org${old}`,
+    `/uk/search?next=${old}`
+  ];
+  const markdown = [
+    ...untouched.map((href) => `[link](${href})`),
+    old,
+    `![hose](${old})`,
+    `<a href="${old}">raw</a>`,
+    `\`[code](${old})\``
+  ].join("\n\n");
+  assert.equal(productHtml(markdown, "uk"), micromark(markdown));
+  const link = `[Leopard](${old})`;
+  assert.equal(markdownToHtml(link), micromark(link));
+  assert.equal(articleMarkdownToHtml(link), micromark(link));
+});
+
 test("the description renders server HTML in the markdown wrapper", () => {
   const render = (props) =>
     renderToStaticMarkup(React.createElement(DescriptionProduct, props));

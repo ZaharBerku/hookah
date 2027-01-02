@@ -79,8 +79,14 @@ for (const category of [
         ru: `${BASE}/ru/${category}`,
         "x-default": `${BASE}/uk/${category}`
       });
-      assert.equal(metadata.title, "titleWithPrice:900");
-      assert.equal(metadata.description, "descriptionWithPrice:900");
+      assert.equal(
+        metadata.title,
+        category === "pod" ? "title" : "titleWithPrice:900"
+      );
+      assert.equal(
+        metadata.description,
+        category === "pod" ? "description" : "descriptionWithPrice:900"
+      );
       assert.equal(metadata.openGraph.title, metadata.title);
 
       const paged = await generateMetadata({

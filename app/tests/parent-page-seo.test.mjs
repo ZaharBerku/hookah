@@ -22,12 +22,12 @@ const messages = Object.fromEntries(
 const H1 = {
   uk: {
     hookah: "Купити кальян у Києві та Україні",
-    tobacco: "Безнікотинові суміші для кальяну (заправки)",
+    tobacco: "Заправки для кальяну: безнікотинові суміші",
     swipe: "Купити суміші Swipe (Свайп)"
   },
   ru: {
     hookah: "Купить кальян в Киеве и Украине",
-    tobacco: "Безникотиновые смеси для кальяна (заправки)",
+    tobacco: "Заправки для кальяна: безникотиновые смеси",
     swipe: "Купить смеси Swipe (Свайп)"
   }
 };
@@ -104,7 +104,7 @@ const find = (tree, type) =>
 const buyingWords = (text) => text.match(BUYING)?.length ?? 0;
 
 for (const locale of LOCALES) {
-  test(`hookah, mixes and Swipe pages say buy once in their H1, title and description in ${locale}`, async () => {
+  test(`hookah, mixes and Swipe pages use distinct headings and buying terms in ${locale}`, async () => {
     const pages = {
       hookah: { module: loadPage("hookah", 599), view: ProductsPage },
       tobacco: { module: loadPage("tobacco", 120), view: ProductsPage },
@@ -127,9 +127,8 @@ for (const locale of LOCALES) {
       assert.ok(description.length <= 160, `${key}: ${description}`);
       assert.ok(description.includes(NOVA_POSHTA[locale]), key);
       assert.equal(buyingWords(heading), key === "tobacco" ? 0 : 1, heading);
-      for (const text of [title, description]) {
-        assert.equal(buyingWords(text), 1, `${key}: ${text}`);
-      }
+      assert.equal(buyingWords(title), key === "tobacco" ? 0 : 1, title);
+      assert.equal(buyingWords(description), 1, description);
       seen[key] = { heading, title, description };
     }
     assert.equal(
@@ -143,11 +142,12 @@ for (const locale of LOCALES) {
     assert.match(seen.hookah.description, / 599 до 59900 грн /);
     assert.ok(seen.tobacco.title.length <= 62, seen.tobacco.title);
     assert.match(seen.tobacco.title, /120 грн/);
-    assert.ok(
-      seen.tobacco.title.startsWith(
-        { uk: "Суміші для кальяну", ru: "Смеси для кальяна" }[locale]
-      ),
-      seen.tobacco.title
+    assert.equal(
+      seen.tobacco.title,
+      {
+        uk: "Заправка для кальяну без нікотину замість тютюну — від 120 грн",
+        ru: "Заправка для кальяна без никотина вместо табака — от 120 грн"
+      }[locale]
     );
     assert.match(seen.tobacco.title, /тютюн|табак/);
     assert.match(
@@ -173,11 +173,11 @@ for (const locale of LOCALES) {
   });
 
   test(`a tobacco brand without texts keeps its CMS name as H1 and the shared description in ${locale}`, async () => {
-    const module = loadPage("tobacco/[brand]", 120);
+    const route = loadPage("tobacco/[brand]", 120);
     const params = { locale, brand: "darkside" };
-    const tree = await module.default({ params, searchParams: {} });
+    const tree = await route.default({ params, searchParams: {} });
     assert.equal(find(tree, BrandPage).props.label, "Swipe");
-    const { description } = await module.generateMetadata({
+    const { description } = await route.generateMetadata({
       params,
       searchParams: {}
     });
@@ -210,7 +210,7 @@ const typeTitles = {
   ru: {
     coal: "Уголь для кальяна — купить с доставкой по Украине, от 45 грн",
     bonhy: "Бонги — купить бонг в Киеве и Украине, от 1450 грн",
-    chasha: "Чаши для кальяна — купить в Киеве и Украине, от 250 грн"
+    chasha: "Чаша для кальяна — купить чаши в Киеве и Украине, от 250 грн"
   }
 };
 
@@ -228,8 +228,8 @@ for (const locale of LOCALES) {
     const texts = {};
     for (const [key, { path, price, params }] of Object.entries(pages)) {
       const calls = [];
-      const module = loadPage(path, price, typePageStubs, calls);
-      const { title, description } = await module.generateMetadata({
+      const route = loadPage(path, price, typePageStubs, calls);
+      const { title, description } = await route.generateMetadata({
         params: { locale, ...params },
         searchParams: {}
       });
@@ -256,7 +256,7 @@ for (const locale of LOCALES) {
     }
     assert.match(texts.bonhy.description, /^Купи(ти|ть) бонг /);
 
-    const { Coal, Bong, Accessory } = messages[locale];
+    const { Coal, Bong } = messages[locale];
     assert.equal(
       Coal.title,
       { uk: "Купити вугілля для кальяну", ru: "Купить уголь для кальяна" }[
@@ -276,8 +276,8 @@ for (const locale of LOCALES) {
       ["bong/[type]", "Bong", "bonhy"],
       ["accessory/[type]", "Accessory", "chasha"]
     ]) {
-      const module = loadPage(path, 100, typePageStubs);
-      const tree = await module.default({
+      const route = loadPage(path, 100, typePageStubs);
+      const tree = await route.default({
         params: { locale, type },
         searchParams: {}
       });
@@ -306,6 +306,21 @@ const guideStubs = {
 };
 
 for (const locale of LOCALES) {
+  test(`the bong catalog links the dedicated type from the first paragraph in ${locale}`, async () => {
+    const page = loadPage("bong", 22, guideStubs);
+    const tree = await page.default({ params: { locale }, searchParams: {} });
+    const { intro, label } = find(tree, ProductsPage).props;
+    assert.equal(
+      label,
+      locale === "uk"
+        ? "Бонги та аксесуари для куріння"
+        : "Бонги и аксессуары для курения"
+    );
+    assert.ok(intro.includes(label), intro);
+    const anchor = locale === "uk" ? "купити бонг" : "купить бонг";
+    assert.ok(intro.includes(`[${anchor}](/${locale}/bong/bonhy)`), intro);
+  });
+
   test(`the bong hub, pod systems and Swipe pages render their guide above the FAQ in ${locale}`, async () => {
     const m = messages[locale];
     for (const [path, params, guide] of [

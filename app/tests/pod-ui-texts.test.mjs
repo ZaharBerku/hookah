@@ -64,6 +64,14 @@ for (const locale of ["uk", "ru"]) {
   test(`${locale}: the pod menu entry has the two type links`, () => {
     const entry = messages.Nav.menu.find((item) => item.link === "/pod");
     assert.equal(entry.name, messages.Breadcrumb.pod);
+    assert.equal(
+      entry.name,
+      locale === "uk" ? "Под-системи та картриджі" : "Под-системы и картриджи"
+    );
+    assert.equal(
+      entry.list[0].name,
+      locale === "uk" ? "Под-системи" : "Под-системы"
+    );
     assert.deepEqual(entry.list, [
       { name: messages.Breadcrumb["pod-systemy"], link: "/pod/pod-systemy" },
       { name: messages.Breadcrumb.kartrydzhi, link: "/pod/kartrydzhi" }

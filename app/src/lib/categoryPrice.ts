@@ -15,7 +15,11 @@ type PricedProduct = {
 const effectivePrice = ({ attributes }: PricedProduct) => {
   const price = Number(attributes?.price);
   if (!Number.isFinite(price) || price <= 0) return undefined;
-  return calculeteAmountWithDiscount(price, effectiveDiscount(attributes));
+  const amount = calculeteAmountWithDiscount(
+    price,
+    effectiveDiscount(attributes)
+  );
+  return Number.isFinite(amount) && amount >= 1 ? amount : undefined;
 };
 
 type PriceRange = { min: number; max: number | null };
@@ -96,8 +100,9 @@ export const categoryMetadataText = async (
   const min = Math.floor(range.min);
   const max = range.max === null ? null : Math.floor(range.max);
   const values = { price: String(min) };
+  const title = t("titleWithPrice", values);
   return {
-    title: t("titleWithPrice", values),
+    title: title.length <= 65 ? title : t("title"),
     description:
       withRange && max !== null && max > min
         ? t("descriptionWithRange", { min: String(min), max: String(max) })

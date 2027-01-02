@@ -309,7 +309,11 @@ for (const locale of LOCALES) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${key}: ${text}`);
-        adviseFacts(`${locale} ${pagePath[key]}`, flat, DELIVERY_FACT_PATTERNS[locale]);
+        adviseFacts(
+          `${locale} ${pagePath[key]}`,
+          flat,
+          DELIVERY_FACT_PATTERNS[locale]
+        );
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));
@@ -337,12 +341,9 @@ for (const locale of LOCALES) {
     const text = plain(sectionText(sections).join(" ")).toLowerCase();
     const phrases =
       locale === "uk"
-        ? [
-            /купити тютюн для кальяну/,
-            /заправки для кальяну/,
-            /суміші для кальяну/
-          ]
-        : [/купить табак (на кальян|для кальяна)/, /заправки для кальяна/];
+        ? [/замість тютюну/, /заправки для кальяну/, /суміші для кальяну/]
+        : [/вместо табака/, /заправки для кальяна/];
+    assert.doesNotMatch(text, /купити тютюн|купить табак/);
     for (const phrase of phrases) assert.match(text, phrase);
     assert.match(text, /swipe/);
     assert.match(text, /18 (років|лет)/);

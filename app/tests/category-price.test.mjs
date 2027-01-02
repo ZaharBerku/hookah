@@ -118,6 +118,33 @@ test("no data or a failure gives no price", async () => {
   assert.equal(await failing.getCategoryMinPrice("coal"), null);
 });
 
+test("invalid or zero prices after a discount do not set listing prices", async () => {
+  const { getCategoryPriceRange } = setUp(async () => ({
+    data: {
+      cheapest: { data: [priced(1, 50)] },
+      discounted: {
+        data: [priced(100, 100), priced(50, 110), priced(125, 20)]
+      },
+      priciestDiscounted: { data: [priced(300, 100)] }
+    }
+  }));
+  assert.deepEqual(await getCategoryPriceRange("pod"), { min: 100, max: null });
+});
+
+test("a long coal price keeps the delivery title and the exact price in the description", async () => {
+  const { categoryMetadataText } = setUp(async () => ({
+    data: { cheapest: { data: [priced(99999)] } }
+  }));
+  const t = createTranslator({
+    locale: "uk",
+    messages: messages("uk"),
+    namespace: "Coal.Metadata"
+  });
+  const { title, description } = await categoryMetadataText("coal", t);
+  assert.equal(title, t("title"));
+  assert.equal(description, t("descriptionWithPrice", { price: "99999" }));
+});
+
 test("a slow answer still yields the price instead of being abandoned", async () => {
   const slow = setUp(
     () =>

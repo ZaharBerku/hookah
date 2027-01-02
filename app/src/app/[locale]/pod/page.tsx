@@ -8,7 +8,7 @@ import {
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import {
   isLaterListPage,
@@ -16,6 +16,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import { podHubTypes } from "@/lib/podNav";
 import {
@@ -45,7 +46,8 @@ export default async function Pod(props: {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Pod" });
 
-  const [{ data, loading }, initialList, filter] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+  const [{ data, loading }, initialList, filter, intro] = await Promise.all([
     getPopulatedCategoryTypes(locale, Category.POD),
     getInitialProductList({
       locale: params.locale,
@@ -57,11 +59,15 @@ export default async function Pod(props: {
       category: Category.POD,
       page: "/pod",
       searchParams
-    })
+    }),
+    laterPage
+      ? undefined
+      : listingIntro(t.raw("Main.intro"), () =>
+          getCategoryPriceRange(Category.POD)
+        )
   ]);
 
   const types = podHubTypes(data.types.data);
-  const laterPage = isLaterListPage(searchParams);
 
   const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
 
@@ -82,6 +88,7 @@ export default async function Pod(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={types.length ? types : null}
         category={Category.POD}
         filterMissing={filter.filterMissing}
@@ -112,7 +119,7 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.POD, t, { type: "pod-systemy" }),
+    { title: t("title"), description: t("description") },
     breadcrumbSegments,
     {
       heading: (await getTranslations({ locale, namespace: "Pod" }))("title")

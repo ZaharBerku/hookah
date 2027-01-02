@@ -131,6 +131,8 @@ async function pagesOf(locale) {
 
   const categoryMeta = (namespace, entry = all[namespace]) => {
     const meta = t(`${namespace}.Metadata`);
+    if (namespace === "Pod")
+      return { titles: [meta("title")], descriptions: [meta("description")] };
     const keys = entry.Metadata;
     return {
       titles: [meta("titleWithPrice", PRICES), meta("title")],

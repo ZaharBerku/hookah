@@ -9,7 +9,10 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
 import { bongHubTypes } from "@/lib/bongNav";
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import {
   isLaterListPage,
@@ -17,6 +20,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -45,7 +49,8 @@ export default async function Bong(props: {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Bong" });
 
-  const [{ data, loading }, initialList, filter] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+  const [{ data, loading }, initialList, filter, intro] = await Promise.all([
     getPopulatedCategoryTypes(locale, Category.BONG),
     getInitialProductList({
       locale: params.locale,
@@ -57,11 +62,15 @@ export default async function Bong(props: {
       category: Category.BONG,
       page: "/bong",
       searchParams
-    })
+    }),
+    laterPage
+      ? undefined
+      : listingIntro(t.raw("Main.intro"), () =>
+          getCategoryPriceRange(Category.BONG)
+        )
   ]);
 
   const types = bongHubTypes(data.types.data);
-  const laterPage = isLaterListPage(searchParams);
 
   const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
 
@@ -82,6 +91,7 @@ export default async function Bong(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filter.filterMissing}

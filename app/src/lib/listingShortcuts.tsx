@@ -10,6 +10,7 @@ import {
 import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { fetchCatalogData } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
+import { landingKey, landingsOf } from "@/utils/catalog/bong";
 import {
   CATALOG_LANDINGS,
   catalogLandingOf,
@@ -24,6 +25,7 @@ import {
   buildListFilters
 } from "@/utils/catalog/filters";
 import {
+  getLandingMessages,
   getListingSubtypeMessages,
   getListingTypeMessages
 } from "@/utils/catalog/listingType";
@@ -56,6 +58,7 @@ interface Target {
   filters: ListFilters;
   includeFirstPage?: boolean;
   brand?: string;
+  parentIndex?: number;
 }
 
 // The CMS limits a document to 120 aliases and 4,400 tokens. Read larger groups serially in the same fill.
@@ -63,25 +66,28 @@ const BATCH_SIZE = 100;
 
 async function readTotals(
   locale: string,
-  filters: ListFilters[],
+  targets: Target[],
   signal: AbortSignal
 ) {
   const totals: number[] = [];
-  for (let offset = 0; offset < filters.length; offset += BATCH_SIZE) {
-    const batch = filters.slice(offset, offset + BATCH_SIZE);
+  for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
+    const batch = targets.slice(offset, offset + BATCH_SIZE);
     const aliases = batch.map((_, i) => `n${i}`);
     const data = await fetchCatalogData(
       totalsQuery("ListingNavigationTotals", aliases),
       {
         locale,
-        ...Object.fromEntries(aliases.map((key, i) => [key, batch[i]]))
+        ...Object.fromEntries(aliases.map((key, i) => [key, batch[i].filters]))
       },
       signal
     );
-    for (const key of aliases) {
-      const value = data?.[key]?.meta?.pagination?.total;
+    for (let i = 0; i < batch.length; i++) {
+      const value = data?.[aliases[i]]?.meta?.pagination?.total;
       if (!Number.isSafeInteger(value) || value < 0)
         throw new Error("Incomplete listing totals");
+      const parent = batch[i].parentIndex;
+      if (parent !== undefined && value > totals[parent])
+        throw new Error("Landing total exceeds its type total");
       totals.push(value);
     }
   }
@@ -100,14 +106,36 @@ function targetsFor(
   const targets: Target[] = [];
   if (types) {
     const section = category === Category.BONG ? "Bong" : "Accessory";
+    const seen = new Set<string>();
     for (const { attributes } of types) {
       const { slugType } = attributes;
-      if (!getListingTypeMessages(messages, section, slugType)) continue;
+      if (
+        seen.has(slugType) ||
+        !getListingTypeMessages(messages, section, slugType)
+      )
+        continue;
+      seen.add(slugType);
+      const parentIndex = targets.length;
       targets.push({
         name: t(`Breadcrumb.${slugType}`),
         path: `${category}/${slugType}`,
         filters: buildListFilters({ category, type: slugType })
       });
+      if (category !== Category.BONG) continue;
+      for (const landing of landingsOf(slugType)) {
+        const entry = getLandingMessages(messages, slugType, landing.slug);
+        if (typeof entry?.title !== "string" || !entry.title.trim()) continue;
+        targets.push({
+          name: entry.title,
+          path: `${category}/${landingKey(landing)}`,
+          filters: buildListFilters({
+            category,
+            type: slugType,
+            landing: landing.filter
+          }),
+          parentIndex
+        });
+      }
     }
     return targets;
   }
@@ -228,7 +256,7 @@ export async function listingShortcuts(listing: Listing) {
       catalogReadResult({
         key: ["listing-navigation", locale, JSON.stringify(filters)],
         pageTags: listPageTags({ category, type, brandSlug: currentBrand }),
-        load: (source) => readTotals(locale, filters, source)
+        load: (source) => readTotals(locale, targets, source)
       }),
       timeout,
       "Listing navigation timed out"

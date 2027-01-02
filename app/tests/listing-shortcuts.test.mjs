@@ -17,6 +17,11 @@ const messages = (locale) => appRequire(`./messages/${locale}.json`);
 const empty = () => null;
 const brand = (slug, name = slug) => ({ slug, name });
 const unbranded = brand("hookah-store", "Hookah Store");
+const typeOnly = (filter) => !filter.currentProduct && !filter.name;
+const glassCount = (filter, total, glass) => {
+  if (typeOnly(filter)) return total;
+  return filter.currentProduct?.bong?.material?.eq === "glass" ? glass : 0;
+};
 
 function fixture(
   t,
@@ -191,13 +196,117 @@ test("only supported child types have shortcuts, using localized counts and labe
   const { render } = fixture(t, {
     types: ["shhipczi", "bonhy", "missing"],
     count: (f, locale) =>
-      locale === "ru" || f.category.name.eq === "bong" ? 65 : 11
+      typeOnly(f) && (locale === "ru" || f.category.name.eq === "bong")
+        ? 65
+        : 11
   });
   assert.deepEqual((await render("accessory")).hrefs, []);
   const ru = await render("accessory", { locale: "ru" });
   assert.deepEqual(ru.hrefs, ["/ru/accessory/shhipczi?page=2"]);
   assert.match(ru.html, /Щипцы.*стр\. 2/);
   assert.deepEqual((await render("bong")).hrefs, ["/uk/bong/bonhy?page=2"]);
+});
+
+test("the bong hub follows glass landing growth and shrink in the same localized totals read", async (t) => {
+  let glass = 48;
+  const { render, state, calls } = fixture(t, {
+    types: ["bonhy", "missing", "shhipczi"],
+    count: (filter) => glassCount(filter, 120, glass)
+  });
+  for (const [count, linked] of [
+    [48, false],
+    [49, true],
+    [96, true],
+    [97, false],
+    [49, true],
+    [48, false]
+  ]) {
+    glass = count;
+    state.advance(5000);
+    state.publish({ all: true });
+    for (const locale of ["uk", "ru"]) {
+      const before = calls.length;
+      const result = await render("bong", { locale });
+      assert.deepEqual(
+        result.hrefs,
+        linked ? [`/${locale}/bong/bonhy/sklyani?page=2`] : []
+      );
+      if (linked)
+        assert.deepEqual(result.labels, [
+          locale === "uk"
+            ? "Скляні бонги — стор. 2"
+            : "Стеклянные бонги — стр. 2"
+        ]);
+      assert.equal(result.store.revalidate, false);
+      assert.equal(calls.length, before + 1);
+      assert.ok(
+        Object.values(calls.at(-1).filters).every(
+          (filter) =>
+            filter.type.slugType.eq === "bonhy" &&
+            filter.category.name.eq === "bong"
+        )
+      );
+    }
+  }
+});
+
+test("bong landing links distinguish glass pipes, gravity bongs, height and percolator filters", async (t) => {
+  const { render, calls } = fixture(t, {
+    types: ["bonhy", "trubky", "bonhy"],
+    count: (filter) => {
+      if (typeOnly(filter)) return 120;
+      const bong = filter.currentProduct?.bong;
+      if (bong?.material?.eq === "glass") return 49;
+      if (bong?.height?.eq === "to20") return 50;
+      if (bong?.percolator?.eq === true) return 51;
+      if (filter.name?.containsi === "водник") return 52;
+      return 0;
+    }
+  });
+  for (const locale of ["uk", "ru"]) {
+    const result = await render("bong", { locale });
+    assert.deepEqual(
+      result.hrefs.toSorted(),
+      [
+        "bonhy/do-20-sm",
+        "bonhy/sklyani",
+        "bonhy/vodnyky",
+        "bonhy/z-perkolyatorom",
+        "trubky/sklyani"
+      ].map((path) => `/${locale}/bong/${path}?page=2`)
+    );
+    assert.equal(
+      result.labels[
+        result.hrefs.indexOf(`/${locale}/bong/trubky/sklyani?page=2`)
+      ],
+      locale === "uk"
+        ? "Скляні трубки для куріння — стор. 2"
+        : "Стеклянные трубки для курения — стр. 2"
+    );
+    const { filters, query } = calls.at(-1);
+    const unique = new Set(
+      Object.values(filters).map((filter) => JSON.stringify(filter))
+    );
+    assert.equal(unique.size, Object.keys(filters).length);
+    appRequire("graphql").parse(query, { maxTokens: 4400 });
+  }
+  assert.equal(calls.length, 2);
+});
+
+test("an impossible landing count cannot outlive a corrected type total", async (t) => {
+  let parent = 48;
+  const { render, calls } = fixture(t, {
+    types: ["bonhy"],
+    count: (filter) => glassCount(filter, parent, 49)
+  });
+  const inconsistent = await render("bong");
+  assert.deepEqual(inconsistent.hrefs, []);
+  assert.equal(inconsistent.store.revalidate, 60);
+  parent = 100;
+  assert.deepEqual((await render("bong")).hrefs, [
+    "/uk/bong/bonhy/sklyani?page=2"
+  ]);
+  assert.equal(calls.length, 2);
 });
 
 test("covered types expose real collections and subtype brand pages link back to the wider listing", async (t) => {
@@ -332,9 +441,9 @@ test("a cold CMS failure omits shortcuts and the next successful render restores
   let available = false;
   const { render, calls } = fixture(t, {
     types: ["bonhy"],
-    count: () => {
+    count: (filter) => {
       if (!available) throw new Error("CMS unavailable");
-      return 49;
+      return typeOnly(filter) ? 49 : 0;
     }
   });
   const failed = await render("bong");
@@ -429,7 +538,7 @@ test("an incomplete update cannot publish a stale second page, and a valid publi
   let total = 53;
   const { calls, render, state } = fixture(t, {
     types: ["bonhy"],
-    count: () => total
+    count: (filter) => (typeOnly(filter) ? total : 0)
   });
   const first = await render("bong");
   assert.deepEqual(first.hrefs, ["/uk/bong/bonhy?page=2"]);
@@ -449,7 +558,7 @@ test("a child cannot advertise more products than its parent during a publicatio
   const { render } = fixture(t, {
     total: 49,
     types: ["bonhy"],
-    count: () => 50
+    count: (filter) => (typeOnly(filter) ? 50 : 0)
   });
   const result = await render("bong");
   assert.deepEqual(result.hrefs, []);

@@ -20,7 +20,14 @@ const unbranded = brand("hookah-store", "Hookah Store");
 
 function fixture(
   t,
-  { brands = [], types = [], total = 300, brandTotal = total, count }
+  {
+    brands = [],
+    types = [],
+    total = 300,
+    brandTotal = total,
+    count,
+    beforeReply
+  }
 ) {
   const state = createCatalogState();
   const incrementalCache = createIncrementalCache();
@@ -39,6 +46,7 @@ function fixture(
       if (value !== undefined)
         data[key] = { meta: { pagination: { total: value } } };
     }
+    await beforeReply?.(init.signal, calls.length);
     return Response.json({ data });
   });
   const rows = brands.map((attributes) => ({ attributes }));
@@ -300,6 +308,82 @@ test("a cold CMS failure omits shortcuts and the next successful render restores
   assert.deepEqual(recovered.hrefs, ["/uk/bong/bonhy?page=2"]);
   assert.equal(recovered.store.revalidate, false);
   assert.equal(calls.length, 2);
+});
+
+async function slowFirstRead(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  t.after(() => reply.resolve());
+  let count = 49;
+  const { calls, render, state } = fixture(t, {
+    types: ["shhipczi"],
+    count: () => count,
+    beforeReply(signal, call) {
+      if (call !== 1) return;
+      started.resolve(signal);
+      return reply.promise;
+    }
+  });
+  const read = () => render("accessory");
+  const pending = Promise.all([read(), read(), read()]);
+  const signal = await started.promise;
+  await new Promise(setImmediate);
+  t.mock.timers.tick(3000);
+  for (const result of await pending) {
+    assert.deepEqual(result.hrefs, []);
+    assert.equal(result.store.revalidate, 60);
+  }
+  t.mock.timers.tick(200);
+  await new Promise(setImmediate);
+  assert.equal(signal.aborted, false);
+  assert.equal(calls.length, 1);
+  return {
+    read,
+    calls,
+    signal,
+    async finish() {
+      reply.resolve();
+      await new Promise(setImmediate);
+    },
+    shrink() {
+      count = 48;
+      state.advance(5000);
+      state.publish({ all: true });
+    }
+  };
+}
+
+test("a shared 3.2 second totals read supplies the next render after the 3 second page deadline", async (t) => {
+  const { read, calls, finish } = await slowFirstRead(t);
+  await finish();
+  const next = await read();
+  assert.deepEqual(next.hrefs, ["/uk/accessory/shhipczi?page=2"]);
+  assert.equal(next.store.revalidate, false);
+  assert.equal(calls.length, 1);
+});
+
+test("a late totals response cannot restore a second page removed by a newer publication", async (t) => {
+  const { read, calls, finish, shrink } = await slowFirstRead(t);
+  shrink();
+  const updated = await read();
+  assert.deepEqual(updated.hrefs, []);
+  assert.equal(updated.store.revalidate, false);
+  await finish();
+  const next = await read();
+  assert.deepEqual(next.hrefs, []);
+  assert.equal(next.store.revalidate, false);
+  assert.equal(calls.length, 2);
+});
+
+test("an abandoned totals read remains bounded by the catalog load deadline", async (t) => {
+  const { signal, calls } = await slowFirstRead(t);
+  t.mock.timers.tick(25_000 - 3200);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(0);
+  await new Promise(setImmediate);
+  assert.equal(signal.aborted, true);
+  assert.equal(calls.length, 1);
 });
 
 test("an incomplete update cannot publish a stale second page, and a valid publication recovers", async (t) => {

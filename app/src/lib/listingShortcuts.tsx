@@ -8,7 +8,7 @@ import {
 } from "@/lib/catalogRead";
 import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { fetchCatalogData } from "@/lib/server";
-import { withReadDeadline } from "@/lib/withTimeout";
+import { withTimeout } from "@/lib/withTimeout";
 import {
   CATALOG_LANDINGS,
   catalogLandingOf,
@@ -219,14 +219,12 @@ export async function listingShortcuts(listing: Listing) {
   }
   let totals: number[];
   try {
-    const result = await withReadDeadline(
-      (signal) =>
-        catalogReadResult({
-          key: ["listing-navigation", locale, JSON.stringify(filters)],
-          pageTags: listPageTags({ category, type, brandSlug: currentBrand }),
-          load: (source) => readTotals(locale, filters, source),
-          signal
-        }),
+    const result = await withTimeout(
+      catalogReadResult({
+        key: ["listing-navigation", locale, JSON.stringify(filters)],
+        pageTags: listPageTags({ category, type, brandSlug: currentBrand }),
+        load: (source) => readTotals(locale, filters, source)
+      }),
       timeout,
       "Listing navigation timed out"
     );

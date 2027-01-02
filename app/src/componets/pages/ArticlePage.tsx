@@ -12,6 +12,7 @@ import {
   type ArticleFaqInline,
   parseArticleFaqAnswer
 } from "@/utils/articleFaqText";
+import { parseFaqText } from "@/utils/faqText";
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
@@ -57,17 +58,41 @@ export async function ArticlePage({
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
   const coverSources = cover ? cmsImageSources(cover) : null;
-  const brands = await articleBrandHomes(
-    locale,
-    articleBrandLinks(
-      locale,
-      article.category,
-      article.brands.data.map(({ attributes }) => attributes)
-    )
-  );
   const products = article.products.data;
-  const seeAlso =
-    guide?.content.seeAlso ?? articleSeeAlso(article.slug, article.category);
+  const body = guide?.html ?? articleMarkdownToHtml(article.body);
+  const seeAlso = (
+    guide?.content.seeAlso ?? articleSeeAlso(article.slug, article.category)
+  ).map((key) => ({ key, text: t(`seeAlso.links.${key}`) }));
+  const faq = guide
+    ? []
+    : article.faq.map(({ question, answer }) => ({
+        question,
+        paragraphs: parseArticleFaqAnswer(answer, locale)
+      }));
+
+  const candidates = articleBrandLinks(locale, article);
+  const editorial = new Set<string>();
+  if (candidates.some(({ retargeted }) => retargeted)) {
+    for (const [, href] of Array.from(
+      body.matchAll(/<a\b[^>]*\shref="([^"]+)"/gi)
+    ))
+      editorial.add(href);
+    for (const { text } of seeAlso) {
+      for (const part of parseFaqText(text, locale).flat()) {
+        if (typeof part !== "string") editorial.add(part.href);
+      }
+    }
+    for (const { paragraphs } of faq) {
+      for (const part of paragraphs
+        .flat()
+        .flatMap((part) => (part.kind === "strong" ? part.parts : [part]))) {
+        if (part.kind === "link") editorial.add(part.href);
+      }
+    }
+  }
+  const brands = (await articleBrandHomes(locale, candidates)).filter(
+    ({ href }, index) => !candidates[index].retargeted || !editorial.has(href)
+  );
 
   return (
     <>
@@ -125,19 +150,17 @@ export async function ArticlePage({
           )}
           <div
             className="markdown article"
-            dangerouslySetInnerHTML={{
-              __html: articleMarkdownToHtml(article.body)
-            }}
+            dangerouslySetInnerHTML={{ __html: body }}
           />
         </article>
       )}
       <section data-see-also className="mx-auto mt-16 max-w-3xl space-y-4">
         <h2 className="text-xl font-bold">{t("seeAlso.title")}</h2>
         <ul className="list-disc space-y-2 pl-6 leading-relaxed">
-          {seeAlso.map((key) => (
+          {seeAlso.map(({ key, text }) => (
             <li key={key}>
               <TextLinks
-                text={t(`seeAlso.links.${key}`)}
+                text={text}
                 locale={locale}
                 className="text-primary-text underline hover:text-primary-hover"
               />
@@ -172,31 +195,26 @@ export async function ArticlePage({
           </ul>
         </section>
       )}
-      {!guide && article.faq.length > 0 && (
+      {faq.length > 0 && (
         <section className="mx-auto mt-16 max-w-3xl space-y-6">
           <h2 className="text-xl font-bold">{t("faq")}</h2>
           <div className="grid gap-6">
-            {article.faq.map(({ question, answer }) => (
+            {faq.map(({ question, paragraphs }) => (
               <div key={question} className="space-y-2">
                 <h3 className="text-base font-bold text-black">{question}</h3>
-                {parseArticleFaqAnswer(answer, locale).map(
-                  (paragraph, index) => (
-                    <p
-                      key={index}
-                      className="text-sm text-black text-opacity-70"
-                    >
-                      {paragraph.map((part, partIndex) =>
-                        part.kind === "strong" ? (
-                          <strong key={partIndex}>
-                            {part.parts.map(renderFaqInline)}
-                          </strong>
-                        ) : (
-                          renderFaqInline(part, partIndex)
-                        )
-                      )}
-                    </p>
-                  )
-                )}
+                {paragraphs.map((paragraph, index) => (
+                  <p key={index} className="text-sm text-black text-opacity-70">
+                    {paragraph.map((part, partIndex) =>
+                      part.kind === "strong" ? (
+                        <strong key={partIndex}>
+                          {part.parts.map(renderFaqInline)}
+                        </strong>
+                      ) : (
+                        renderFaqInline(part, partIndex)
+                      )
+                    )}
+                  </p>
+                ))}
               </div>
             ))}
           </div>

@@ -68,7 +68,7 @@ function setup(t, category, answer) {
           GetJointSource: listing([]),
           GetTobaccoBrandVariants: listing([])
         }[operationName];
-      return Response.json({ data });
+      return Response.json({ data: await data });
     })
   );
   const load = createLoader({
@@ -109,6 +109,7 @@ function setup(t, category, answer) {
   const publish = (change) => {
     catalog.publish(change);
     load(`${src}lib/catalogState.ts`).resetCatalogStateForTests();
+    return load(`${src}lib/catalogPublish.ts`).pageTagsFor(change);
   };
   return { render, calls, publish };
 }
@@ -187,6 +188,60 @@ test("two pages of one group share a fill, cover the last item and ignore source
   publish({ all: true });
   assert.deepEqual((await render(1)).links, bySource[0].links);
   assert.equal(reads(), 4);
+});
+
+test("a publication without lists expires only cards for the changed product or showing it", async (t) => {
+  const { render, publish } = setup(t, "hookah", (operation) => {
+    if (operation === "GetRelatedProducts")
+      return listing(
+        [1, 2, 3, 4, 5, 6, 7, 8].map((id) => product("hookah", id))
+      );
+  });
+  const cards = await Promise.all([render(1), render(5)]);
+  const expires = (id) => {
+    const tags = publish({
+      products: [{ odId: id, compositeId: `${id}-item` }]
+    });
+    return cards.map(({ store }) =>
+      tags.some((tag) => store.tags.includes(tag))
+    );
+  };
+  assert.deepEqual(expires(99), [false, false]);
+  assert.deepEqual(expires(1), [true, false]);
+  assert.deepEqual(expires(2), [true, false]);
+  assert.deepEqual(expires(5), [false, true]);
+  assert.deepEqual(expires(3), [true, true]);
+});
+
+test("a slow first group read finishes after the card times out and supplies the next card", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(console, "error", () => {});
+  const started = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const { render, calls } = setup(t, "hookah", (operation, { page }) => {
+    if (operation !== "GetRelatedProducts") return;
+    if (page === 1) return listing([product("hookah", 1)], 2, 2);
+    started.resolve();
+    return second.promise;
+  });
+  const first = render(1);
+  await started.promise;
+  t.mock.timers.tick(4000);
+  const fallback = await first;
+  assert.deepEqual(fallback.links, []);
+  assert.equal(fallback.store.revalidate, 60);
+
+  second.resolve(listing([product("hookah", 2)], 2, 2));
+  await new Promise((resolve) => setImmediate(resolve));
+  const next = await render(2);
+  assert.deepEqual(next.links, ["/uk/hookah/brand/1-item"]);
+  assert.equal(next.store.revalidate, undefined);
+  assert.deepEqual(
+    calls
+      .filter(([name]) => name === "GetRelatedProducts")
+      .map(([, vars]) => vars.page),
+    [1, 2]
+  );
 });
 
 test("a sparse group omits duplicates, other routes, absent translations and malformed products", async (t) => {

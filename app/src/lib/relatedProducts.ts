@@ -2,10 +2,10 @@ import { gql } from "@apollo/client";
 import { print } from "graphql";
 
 import { fetchAllPages, type CatalogRow } from "@/lib/catalogProducts";
-import { FIXED_LIST_PAGE_TAGS, markCatalogDegraded } from "@/lib/catalogRead";
+import { markCatalogDegraded, productPageTag } from "@/lib/catalogRead";
 import { isRemovedCatalogPath } from "@/lib/removedCatalog";
 import { cachedCatalog } from "@/lib/server";
-import { withReadDeadline } from "@/lib/withTimeout";
+import { withTimeout } from "@/lib/withTimeout";
 import { isInStock } from "@/utils/helpers/stock";
 import { getProductPath } from "@/utils/seo/productPath";
 import {
@@ -122,25 +122,19 @@ export async function loadRelatedGroup(path: ProductPath, locale: Locale) {
       : { type: { slugType: { eq: group } } })
   };
   try {
-    return await withReadDeadline(
-      (signal) =>
-        cachedCatalog(
-          [print(query), locale, category, group],
-          async (loadSignal) => {
-            const rows = await fetchAllPages(
-              query,
-              { locale, filters },
-              loadSignal
-            );
-            return relatedGroup(rows, locale, path);
-          },
-          {
-            signal,
-            pageTags: FIXED_LIST_PAGE_TAGS,
-            identities: (items: RelatedProduct[]) =>
-              items.map(({ compositeId }) => `${locale}:${compositeId}`)
-          }
-        ),
+    return await withTimeout(
+      cachedCatalog(
+        [print(query), locale, category, group],
+        async (signal) => {
+          const rows = await fetchAllPages(query, { locale, filters }, signal);
+          return relatedGroup(rows, locale, path);
+        },
+        {
+          pageTags: [productPageTag(path[path.length - 1])],
+          identities: (items: RelatedProduct[]) =>
+            items.map(({ compositeId }) => `${locale}:${compositeId}`)
+        }
+      ),
       4000,
       "Related products timed out"
     );

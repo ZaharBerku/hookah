@@ -222,13 +222,18 @@ test("covered types expose real collections and subtype brand pages link back to
   );
   assert.match(result.html, /Без бренду/);
   assert.doesNotMatch(result.html, /Hookah Store/);
+  assert.ok(result.store.tags.includes("catalog:l:accessory:t:kolbi"));
   const route = "accessory/[type]/pid-ushchilnyuvach/[brand]";
   const before = calls.length;
   for (const slug of ["craft", "steamulation", "hookah-store"]) {
     const broader = await render(route, { type, brand: slug });
     assert.deepEqual(broader.hrefs, [url + slug]);
     assert.doesNotMatch(broader.html, /Hookah Store/);
-    assert.ok(broader.store.tags.includes("catalog:l:accessory:t:kolbi"));
+    assert.ok(broader.store.tags.includes("catalog:lists"));
+    assert.deepEqual(
+      broader.store.tags.filter((tag) => tag.startsWith("catalog:l:")),
+      [`catalog:l:accessory:b:${slug}`]
+    );
   }
   assert.ok(calls.length <= before + 1);
 });
@@ -275,6 +280,26 @@ test("a single unbranded product has a neutral way in from its own type and subt
     assert.match(result.html, /Без бренду/);
     assert.doesNotMatch(result.html, /Hookah Store/);
   }
+});
+
+test("a cold CMS failure omits shortcuts and the next successful render restores them", async (t) => {
+  let available = false;
+  const { render, calls } = fixture(t, {
+    types: ["bonhy"],
+    count: () => {
+      if (!available) throw new Error("CMS unavailable");
+      return 49;
+    }
+  });
+  const failed = await render("bong");
+  assert.doesNotMatch(failed.html, /<nav\b/);
+  assert.equal(failed.store.revalidate, 60);
+
+  available = true;
+  const recovered = await render("bong");
+  assert.deepEqual(recovered.hrefs, ["/uk/bong/bonhy?page=2"]);
+  assert.equal(recovered.store.revalidate, false);
+  assert.equal(calls.length, 2);
 });
 
 test("an incomplete update cannot publish a stale second page, and a valid publication recovers", async (t) => {

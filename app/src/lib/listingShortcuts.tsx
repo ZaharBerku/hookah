@@ -223,7 +223,7 @@ export async function listingShortcuts(listing: Listing) {
       (signal) =>
         catalogReadResult({
           key: ["listing-navigation", locale, JSON.stringify(filters)],
-          pageTags: listPageTags({ category, type }),
+          pageTags: listPageTags({ category, type, brandSlug: currentBrand }),
           load: (source) => readTotals(locale, filters, source),
           signal
         }),

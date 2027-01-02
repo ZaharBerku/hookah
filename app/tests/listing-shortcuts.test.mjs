@@ -136,7 +136,12 @@ function fixture(
       assert.ok(!a.closest("[hidden]"));
       assert.doesNotMatch(a.getAttribute("rel") ?? "", /nofollow/);
     }
-    return { hrefs: links.map((a) => a.getAttribute("href")), html, store };
+    return {
+      hrefs: links.map((a) => a.getAttribute("href")),
+      labels: links.map((a) => a.text.trim()),
+      html,
+      store
+    };
   };
   return { state, calls, render };
 }
@@ -219,7 +224,7 @@ test("covered types expose real collections and subtype brand pages link back to
   const url = "/uk/accessory/kolbi/";
   const result = await render("accessory/[type]", { type });
   assert.deepEqual(
-    result.hrefs.sort(),
+    result.hrefs.toSorted(),
     [
       "2x2-hookah",
       "2x2-hookah?page=2",
@@ -228,7 +233,10 @@ test("covered types expose real collections and subtype brand pages link back to
       "steamulation"
     ].map((x) => url + x)
   );
-  assert.match(result.html, /Без бренду/);
+  assert.equal(
+    result.labels[result.hrefs.indexOf(url + "hookah-store")],
+    "Колби без бренду"
+  );
   assert.doesNotMatch(result.html, /Hookah Store/);
   assert.ok(result.store.tags.includes("catalog:l:accessory:t:kolbi"));
   const route = "accessory/[type]/pid-ushchilnyuvach/[brand]";
@@ -271,22 +279,52 @@ test("material listings count their own items and only cross to a distinct broad
   );
 });
 
-test("a single unbranded product has a neutral way in from its own type and subtype", async (t) => {
+test("unbranded links name the target type and preserve its subtype in both languages", async (t) => {
   const { render } = fixture(t, {
     brands: [unbranded],
     total: 1,
     count: () => 1
   });
-  for (const [type, suffix] of [
-    ["kalaudi", ""],
-    ["kolbi", "/pid-rizbu-ta-klik"]
-  ]) {
-    const result = await render("accessory/[type]" + suffix, { type });
-    assert.deepEqual(result.hrefs, [
-      `/uk/accessory/${type}${suffix}/hookah-store`
-    ]);
-    assert.match(result.html, /Без бренду/);
-    assert.doesNotMatch(result.html, /Hookah Store/);
+  const cases = [
+    ["kalaudi", "", "Калауди без бренду", "Калауды без бренда"],
+    ["kolbi", "", "Колби без бренду", "Колбы без бренда"],
+    [
+      "kolbi",
+      "/pid-rizbu-ta-klik",
+      "Колби без бренду для кальяну під різьбу та клік",
+      "Колбы без бренда для кальяна под резьбу и клик"
+    ],
+    [
+      "mundshtuki",
+      "",
+      "Мундштуки без бренду для шланга",
+      "Мундштуки без бренда для шланга"
+    ],
+    [
+      "mundshtuki",
+      "/z-oholodzhuvachem",
+      "Мундштуки без бренду для кальяну з охолоджувачем",
+      "Мундштуки без бренда для кальяна с охладителем"
+    ],
+    [
+      "chasha",
+      "/hlyniani",
+      "Глиняні чаші без бренду для кальяну",
+      "Глиняные чаши без бренда для кальяна"
+    ]
+  ];
+  for (const [type, suffix, uk, ru] of cases) {
+    for (const locale of ["uk", "ru"]) {
+      const result = await render("accessory/[type]" + suffix, {
+        type,
+        locale
+      });
+      assert.deepEqual(result.hrefs, [
+        `/${locale}/accessory/${type}${suffix}/hookah-store`
+      ]);
+      assert.deepEqual(result.labels, [locale === "uk" ? uk : ru]);
+      assert.doesNotMatch(result.html, /Hookah Store/);
+    }
   }
 });
 

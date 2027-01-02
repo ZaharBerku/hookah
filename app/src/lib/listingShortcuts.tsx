@@ -1,6 +1,7 @@
 import { totalsQuery } from "@/query/totals";
 import { getMessages, getTranslations } from "next-intl/server";
 
+import { brandInContext } from "@/lib/brandTexts";
 import {
   catalogReadResult,
   listPageTags,
@@ -132,8 +133,8 @@ function targetsFor(
   for (const { slug, name } of brands ?? []) {
     if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(slug) || !name)
       continue;
-    if (!type && (isUnbranded(slug) || catalogLandingOf("hookah", slug)))
-      continue;
+    const unbranded = isUnbranded(slug);
+    if (!type && (unbranded || catalogLandingOf("hookah", slug))) continue;
     if (type && !targetSubtype && isSubtypeOf(type, slug)) continue;
     const filters = buildListFilters({
       category,
@@ -144,22 +145,26 @@ function targetsFor(
     // The general brand route also checks the brand's linked types. Subtype routes use published products.
     if (type && !targetSubtype)
       filters.brand = { slug: { eq: slug }, types: { slugType: { eq: type } } };
-    const label = isUnbranded(slug)
-      ? t(currentBrand ? "Unbranded.inline" : "Unbranded.name")
-      : name;
+    let label = unbranded ? t("Unbranded.inline") : name;
+    if (currentBrand) {
+      label = t("ListingShortcuts.all", {
+        type: t(`Breadcrumb.${type}`).toLocaleLowerCase(listing.locale),
+        name: label
+      });
+    } else if (unbranded) {
+      const context = targetSubtype
+        ? t(`Accessory.Types.${type}.Subtypes.${targetSubtype}.title`)
+        : t(`Breadcrumb.${type}`);
+      label = brandInContext(context, label, t("BrandFallback.brandBefore"));
+    }
     targets.push({
       path: [category, type, targetSubtype, slug].filter(Boolean).join("/"),
-      name: currentBrand
-        ? t("ListingShortcuts.all", {
-            type: t(`Breadcrumb.${type}`).toLocaleLowerCase(listing.locale),
-            name: label
-          })
-        : label,
+      name: label,
       filters,
       brand: slug,
       includeFirstPage:
         !!currentBrand ||
-        isUnbranded(slug) ||
+        unbranded ||
         (!!type && !targetSubtype && subtypesCoverType(type))
     });
   }

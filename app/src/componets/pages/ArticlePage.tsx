@@ -70,13 +70,15 @@ export async function ArticlePage({
         paragraphs: parseArticleFaqAnswer(answer, locale)
       }));
 
-  const candidates = articleBrandLinks(locale, article);
   const editorial = new Set<string>();
-  if (candidates.some(({ retargeted }) => retargeted)) {
+  if (article.brands.data.length) {
     for (const [, href] of Array.from(
       body.matchAll(/<a\b[^>]*\shref="([^"]+)"/gi)
     ))
       editorial.add(href);
+  }
+  const candidates = articleBrandLinks(locale, article, editorial);
+  if (candidates.some(({ retargeted }) => retargeted)) {
     for (const { text } of seeAlso) {
       for (const part of parseFaqText(text, locale).flat()) {
         if (typeof part !== "string") editorial.add(part.href);

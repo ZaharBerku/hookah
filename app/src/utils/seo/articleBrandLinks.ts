@@ -1,4 +1,5 @@
 import { isUnbranded } from "@/utils/catalog/unbranded";
+import { parseProductUrl } from "@/utils/seo/productRoute";
 import type {
   Article,
   ArticleBrand,
@@ -8,23 +9,35 @@ import type {
 
 const LINKED_CATEGORIES = ["hookah", "coal", "accessory"] as const;
 
-const GUIDE_ACCESSORY = new Map([
-  ["personalnyi-mundshtuk", "personalni-mundshtuki"],
-  ["shcho-take-kalaud", "kalaudi"],
-  ["yak-vybraty-kolbu", "kolbi"],
-  ["yaku-chashu-vybraty", "chasha"],
-  ["zapravka-dlia-kalianu", "chasha"],
-  ["yak-pochystyty-kalian", "shchitky-ta-ochyshchuvachi"],
-  ["yak-chystyty-bonh", "shchitky-ta-ochyshchuvachi"],
-  ["shcho-take-dyfuzor", "inshi-aksesuary-dlia-kalianu"]
+type GuideAccessory = {
+  type: string;
+  includeHookahs?: boolean;
+  requireExclusiveType?: boolean;
+};
+
+const GUIDE_ACCESSORY = new Map<string, GuideAccessory>([
+  ["personalnyi-mundshtuk", { type: "personalni-mundshtuki" }],
+  ["shcho-take-kalaud", { type: "kalaudi" }],
+  ["yak-vybraty-kolbu", { type: "kolbi" }],
+  ["yaku-chashu-vybraty", { type: "chasha" }],
+  ["zapravka-dlia-kalianu", { type: "chasha" }],
+  ["yak-pochystyty-kalian", { type: "shchitky-ta-ochyshchuvachi" }],
+  ["yak-chystyty-bonh", { type: "shchitky-ta-ochyshchuvachi" }],
+  [
+    "shcho-take-dyfuzor",
+    { type: "inshi-aksesuary-dlia-kalianu", includeHookahs: true }
+  ],
+  ["yak-zrobyty-kalian", { type: "kolbi", requireExclusiveType: true }]
 ]);
 
 type BrandPath = { category: ArticleCategory; type?: string };
 
 const featuredBrands = ({ slug, products }: Article) => {
   const featured = new Map<string, BrandPath>();
-  const type = GUIDE_ACCESSORY.get(slug);
-  if (!type) return featured;
+  const guide = GUIDE_ACCESSORY.get(slug);
+  if (!guide) return featured;
+  const { type } = guide;
+  const brandsWithOtherProducts = new Set<string>();
 
   for (const { attributes } of products.data) {
     const brand = attributes.brand?.data?.attributes.slug;
@@ -36,14 +49,17 @@ const featuredBrands = ({ slug, products }: Article) => {
     ) {
       featured.set(brand, { category, type });
     } else if (
-      slug === "shcho-take-dyfuzor" &&
+      guide.includeHookahs &&
       category === "hookah" &&
       !featured.has(brand)
     ) {
       // Some diffusers are supplied only as part of the featured hookah.
       featured.set(brand, { category });
+    } else if (guide.requireExclusiveType) {
+      brandsWithOtherProducts.add(brand);
     }
   }
+  brandsWithOtherProducts.forEach((brand) => featured.delete(brand));
   return featured;
 };
 
@@ -65,15 +81,37 @@ const brandPaths = (brand: ArticleBrand): BrandPath[] => {
   });
 };
 
-export const articleBrandLinks = (locale: ArticleLocale, article: Article) => {
+export const articleBrandLinks = (
+  locale: ArticleLocale,
+  article: Article,
+  bodyLinks: ReadonlySet<string>
+) => {
   const featured = featuredBrands(article);
+  const lightingGuide = article.slug === "yak-rozpalyty-vuhillia";
+  if (lightingGuide) {
+    bodyLinks.forEach((href) => {
+      if (!href.startsWith(`/${locale}/`)) return;
+      const [category, type, brand] = parseProductUrl(href)?.path ?? [];
+      if (category === "accessory" && type === "rozpaliuvachi-dlia-vuhillia")
+        featured.set(brand, { category, type });
+    });
+  }
   return article.brands.data.flatMap(({ attributes: brand }) => {
     if (!brand.slug || isUnbranded(brand.slug)) return [];
     const paths = brandPaths(brand);
     const fallback =
       paths.find((path) => path.category === article.category) ?? paths[0];
     if (!fallback) return [];
-    const topic = featured.get(brand.slug);
+    if (
+      article.slug === "yak-vybraty-kalian" &&
+      fallback.category !== "hookah" &&
+      bodyLinks.has(`/${locale}/hookah/${brand.slug}`)
+    )
+      return [];
+    const topic =
+      lightingGuide && fallback.category === "coal"
+        ? undefined
+        : featured.get(brand.slug);
     const match =
       (topic &&
         paths.find(

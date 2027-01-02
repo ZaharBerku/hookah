@@ -19,9 +19,9 @@ const { load } = setup({
     "@/lib/subtypes": {
       loadSubtypeBrands: async (_locale, _type, subtype) =>
         collection(
-          { hlyniani: ["unltd", "yahya"], sylikonovi: ["yahya"] }[subtype]?.map(
-            (slug) => ({ slug })
-          ) ?? []
+          { hlyniani: ["unltd", "yahya", "karma"], sylikonovi: ["yahya"] }[
+            subtype
+          ]?.map((slug) => ({ slug })) ?? []
         ).data
     },
     "@/lib/productList": {
@@ -38,7 +38,9 @@ const brand = (name, slug, types, categories = ["accessory"]) => ({
   types: collection(
     types.map((slugType) => ({
       slugType,
-      categories: collection([{ name: "accessory" }])
+      categories: collection([
+        { name: slugType === "kokosove" ? "coal" : "accessory" }
+      ])
     }))
   )
 });
@@ -79,17 +81,18 @@ async function page(locale, slug, brands, products, extra = {}) {
 
 const cleaners = "shchitky-ta-ochyshchuvachi";
 const personal = "personalni-mundshtuki";
+const igniters = "rozpaliuvachi-dlia-vuhillia";
 const hornet = brand(
   "Hornet",
   "hornet",
-  ["shlangi", personal, "kalaudi", cleaners],
+  ["shlangi", personal, "kalaudi", cleaners, "shhipczi", igniters],
   ["hookah", "accessory"]
 );
 const yahya = brand(
   "YAHYA",
   "yahya",
-  ["kalaudi", "kolbi", personal, "chasha", cleaners],
-  ["hookah", "accessory"]
+  ["kalaudi", "kolbi", personal, "chasha", cleaners, "kokosove", igniters],
+  ["hookah", "coal", "accessory"]
 );
 const storm = brand(
   "Storm Hookah",
@@ -98,9 +101,94 @@ const storm = brand(
   ["hookah", "accessory"]
 );
 const unltd = brand("UNLTD", "unltd", [cleaners, "chasha", personal]);
+const gorilla = brand(
+  "Gorilla",
+  "gorilla",
+  ["kokosove", "kolbi"],
+  ["coal", "accessory"]
+);
+const karma = brand("Karma", "karma", ["chasha"]);
 
 for (const locale of locales) {
   const root = `/${locale}/accessory`;
+
+  test(`${locale} lighting coal uses Hornet igniters linked only in the body and keeps YAHYA coal`, async () => {
+    const body = [
+      ...[1220, 1221, 1227, 1229].map(
+        (id) => `[Hornet](${root}/${igniters}/hornet/${id}-hornet)`
+      ),
+      `[Tongs](${root}/shhipczi/hornet/2284-tongs)`,
+      `[Pump](${root}/${igniters}/yahya/1230-pump)`
+    ].join(" ");
+    const { links } = await page(
+      locale,
+      "yak-rozpalyty-vuhillia",
+      [yahya, hornet],
+      [item(1553, "storm", igniters), item(532, "yahya", "shhipczi")],
+      {
+        category: "coal",
+        body,
+        faq: [
+          {
+            question: "Which?",
+            answer: `[Coal](/${locale}/coal/kokosove/yahya/260-coal)`
+          }
+        ]
+      }
+    );
+    assert.deepEqual(links, [
+      ["YAHYA", `/${locale}/coal/kokosove/yahya`],
+      ["Hornet", `${root}/rozpaliuvachi-dlia-vuhillia/hornet`]
+    ]);
+  });
+
+  test(`${locale} choosing a hookah keeps the explicit Karma link instead of a bowl chip`, async () => {
+    const href = `/${locale}/hookah/karma`;
+    const choose = (body) =>
+      page(
+        locale,
+        "yak-vybraty-kalian",
+        [yahya, karma],
+        [item(625, "karma", null, "hookah")],
+        { category: "hookah", body }
+      );
+    const product = `[Walnut](${href}/625-walnut)`;
+    const { links, doc } = await choose(`${product} [Karma](${href})`);
+    assert.deepEqual(links, [["YAHYA", `/${locale}/hookah/yahya`]]);
+    assert.equal(doc.querySelectorAll(`a[href="${href}"]`).length, 1);
+    assert.ok(doc.querySelector(`[data-blog-article] a[href="${href}"]`));
+    assert.deepEqual((await choose(product)).links, [
+      ["YAHYA", `/${locale}/hookah/yahya`],
+      ["Karma", `${root}/chasha/hlyniani/karma`]
+    ]);
+  });
+
+  test(`${locale} the DIY guide follows the only Gorilla flask and keeps mixed Hornet products on hookahs`, async () => {
+    const assemble = (products) =>
+      page(
+        locale,
+        "yak-zrobyty-kalian",
+        [hornet, gorilla],
+        [
+          item(904, "hornet", null, "hookah"),
+          item(305, "hornet", "kalaudi"),
+          item(341, "gorilla", "kolbi"),
+          ...products
+        ],
+        { category: "hookah" }
+      );
+    assert.deepEqual((await assemble([])).links, [
+      ["Hornet", `/${locale}/hookah/hornet`],
+      ["Gorilla", `${root}/kolbi/gorilla`]
+    ]);
+    assert.deepEqual(
+      (await assemble([item(2, "gorilla", "kokosove", "coal")])).links,
+      [
+        ["Hornet", `/${locale}/hookah/hornet`],
+        ["Gorilla", `/${locale}/coal/kokosove/gorilla`]
+      ]
+    );
+  });
 
   test(`${locale} personal mouthpieces keep brand order and the two descriptive links only once`, async () => {
     const { links, doc } = await page(
@@ -273,6 +361,29 @@ for (const locale of locales) {
     );
   });
 }
+
+test("lighting requires a local product link and the matching brand relationship", async () => {
+  const { links } = await page(
+    "uk",
+    "yak-rozpalyty-vuhillia",
+    [hornet, storm],
+    [],
+    {
+      category: "coal",
+      body: [
+        `[Different language](/ru/accessory/${igniters}/hornet/1221-igniter)`,
+        `[Different site](https://example.com/uk/accessory/${igniters}/hornet/1220-igniter)`,
+        `[Missing relationship](/uk/accessory/${igniters}/storm/1553-stove)`,
+        `[Not a product](/uk/accessory/${igniters}/hornet/parts)`,
+        "[Tongs](/uk/accessory/shhipczi/hornet/2284-tongs)"
+      ].join(" ")
+    }
+  );
+  assert.deepEqual(links, [
+    ["Hornet", "/uk/hookah/hornet"],
+    ["Storm Hookah", "/uk/hookah/storm"]
+  ]);
+});
 
 test("unrelated, missing and cross-category relationships keep the original fallback", async () => {
   const wrongType = brand("Other", "other", ["shlangi", "kolbi"]);
